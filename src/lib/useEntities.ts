@@ -28,7 +28,6 @@ function useEntityFilterOptions(): FilterOptions {
       collapseDuplicates: !showDuplicates,
       memorySource,
       skillFilters,
-      showSystemSkills: settings.data?.showSystemSkills ?? false,
       showAgentsDirSkills: settings.data?.showAgentsDirSkills ?? true,
       agentsDir: snapshot.data?.homes?.agentsDir ?? null,
     }),

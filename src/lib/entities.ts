@@ -240,7 +240,7 @@ export function entityFile(e: AnyEntity): string | null {
     case "hook":
       return e.data.entries[0]?.origin.file ?? null;
     default:
-      return e.data.origin.file;
+      return e.data.origin.locator.type === "bundled" ? null : e.data.origin.file;
   }
 }
 
@@ -248,7 +248,7 @@ export function entityFile(e: AnyEntity): string | null {
 export function entityDir(e: AnyEntity): string | null {
   switch (e.kind) {
     case "skill":
-      return e.data.dir;
+      return e.data.origin.locator.type === "bundled" ? null : e.data.dir;
     case "automation":
     case "memory":
       return e.data.dir;
@@ -335,7 +335,6 @@ export interface FilterOptions {
   location: LocationFilter;
   search: string;
   collapseDuplicates: boolean;
-  showSystemSkills: boolean;
   showAgentsDirSkills: boolean;
   agentsDir: string | null;
   memorySource?: "all" | MemorySource;
@@ -361,7 +360,6 @@ export function filterEntities(
     ) {
       continue;
     }
-    if (e.kind === "skill" && e.data.isSystem && !opts.showSystemSkills) continue;
     if (
       e.kind === "skill" &&
       !opts.showAgentsDirSkills &&

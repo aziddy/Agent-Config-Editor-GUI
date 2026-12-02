@@ -33,7 +33,7 @@ function useRowBuilder() {
           subtitle: s.description ?? s.dir,
           enabled: s.enabled,
           warning:
-            s.allowImplicitInvocation === null
+            s.allowImplicitInvocation === null && s.origin.locator.type !== "bundled"
               ? "Invocation policy could not be read; see scan warnings"
               : undefined,
           onToggle: (enabled) =>

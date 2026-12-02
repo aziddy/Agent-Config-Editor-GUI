@@ -25,7 +25,8 @@ export type Locator =
   | { type: "tomlPath"; path: string[] }
   | { type: "tomlArrayItem"; path: string[]; index: number }
   | { type: "markdownFile" }
-  | { type: "directory" };
+  | { type: "directory" }
+  | { type: "bundled" };
 
 export interface Origin {
   agent: Agent;
@@ -59,7 +60,7 @@ export interface Skill {
   origin: Origin;
   dir: string;
   enabled: EnabledState;
-  /** Configured invocation policy; null when its metadata could not be read or parsed. */
+  /** Configured invocation policy, if available. */
   allowImplicitInvocation: boolean | null;
   frontmatter: Frontmatter;
   isSystem: boolean;
@@ -416,7 +417,6 @@ export interface AppSettings {
   backupLimit: number;
   extraSkillRoots: string[];
   theme: "system" | "light" | "dark";
-  showSystemSkills: boolean;
   showAgentsDirSkills: boolean;
   showMissingProjects: boolean;
 }

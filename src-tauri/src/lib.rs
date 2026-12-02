@@ -14,11 +14,12 @@ pub mod writeplan;
 
 use commands::CodexMcpStatusEntry;
 use fsutil::{BackupStore, Homes};
-use model::AppSettings;
+use model::{AppSettings, Skill};
 use settings::SettingsStore;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::Manager;
+use tokio::sync::OnceCell;
 use watcher::{ConfigWatcher, RecentWrites};
 
 pub struct AppState {
@@ -29,6 +30,7 @@ pub struct AppState {
     pub recent_writes: Arc<RecentWrites>,
     pub watcher: Option<ConfigWatcher>,
     pub codex_status: Mutex<Option<(Instant, Vec<CodexMcpStatusEntry>)>>,
+    pub claude_bundled_skills: OnceCell<Vec<Skill>>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -76,6 +78,7 @@ pub fn run() {
                 recent_writes,
                 watcher,
                 codex_status: Mutex::new(None),
+                claude_bundled_skills: OnceCell::new(),
             });
             Ok(())
         })

@@ -20,6 +20,7 @@
 //! config-backed entities (MCP servers, plugins, hooks) use `claude:<kind>:<scope key>:<name>`.
 
 pub mod agents_commands;
+pub(crate) mod bundled_skills;
 pub mod hooks;
 pub mod mcp;
 pub mod mcp_json;
