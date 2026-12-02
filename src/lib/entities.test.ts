@@ -78,7 +78,6 @@ const base: FilterOptions = {
   location: { type: "all" },
   search: "",
   collapseDuplicates: true,
-  showSystemSkills: true,
   showAgentsDirSkills: true,
   agentsDir: null,
 };
@@ -173,13 +172,6 @@ describe("filterEntities", () => {
     });
     expect(rows.map((r) => r.entity.data.id)).toEqual(["codex"]);
     expect(filterEntities(entities, { ...base, search: "no match" })).toEqual([]);
-    expect(
-      filterEntities(entities, {
-        ...base,
-        location: { type: "scope", scope: "system" },
-        showSystemSkills: false,
-      }),
-    ).toEqual([]);
     const agentsSkill = skill("agents", null, { type: "user" }, "codex");
     agentsSkill.data.origin.file = "/home/test/.agents/skills/shared/SKILL.md";
     expect(
@@ -291,13 +283,6 @@ describe("skill filters", () => {
     expect(
       filterEntities(examples(), {
         ...base,
-        showSystemSkills: false,
-        skillFilters: { ...DEFAULT_SKILL_FILTERS, builtIn: "yes" },
-      }),
-    ).toEqual([]);
-    expect(
-      filterEntities(examples(), {
-        ...base,
         showAgentsDirSkills: false,
         agentsDir: "/profile/.agents",
         skillFilters: { ...DEFAULT_SKILL_FILTERS, installerManaged: "yes" },
@@ -359,7 +344,6 @@ describe("countEntitiesByKind", () => {
       agent: "codex",
       location: { type: "scope", scope: "project" },
       search: "no match",
-      showSystemSkills: false,
     };
     expect(countEntitiesByKind(data, options)).toEqual({
       skill: 1,
@@ -374,7 +358,7 @@ describe("countEntitiesByKind", () => {
     expect(countEntitiesByKind(data, { ...options, collapseDuplicates: false }).skill).toBe(2);
     expect(
       countEntitiesByKind(data, { ...options, location: { type: "scope", scope: "system" } }).skill,
-    ).toBe(0);
+    ).toBe(1);
     expect(countEntitiesByKind(data, { ...base, location: { type: "scope", scope: "user" } }).hook).toBe(1);
   });
 });

@@ -27,6 +27,19 @@ export function FrontmatterEntityDetail({ entity }: { entity: Entity }) {
   const baseHash = snapshot.data?.fileHashes[data.origin.file] ?? null;
   const dupGroup = snapshot.data?.dupGroups.find((g) => g.key === data.dupGroup);
 
+  if (data.origin.locator.type === "bundled") {
+    return (
+      <div className="space-y-2">
+        <InfoRow label="Invoke in Claude Code">
+          <code>/{data.name}</code>
+        </InfoRow>
+        <p className="text-xs text-muted-foreground">
+          Bundled with Claude Code. Availability can vary by session.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="space-y-1.5">

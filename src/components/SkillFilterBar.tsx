@@ -10,7 +10,6 @@ export function SkillFilterBar({ count, loading }: { count: number; loading: boo
   const navigationPending = useUiStore((s) => s.navigationPending);
   const setNav = useUiStore((s) => s.setNav);
   const settings = useAppSettings();
-  const builtInsHidden = filters.builtIn === "yes" && settings.data?.showSystemSkills === false;
   const managedHidden = filters.installerManaged === "yes" && settings.data?.showAgentsDirSkills === false;
   const update = <K extends keyof SkillFilters>(key: K, value: SkillFilters[K]) =>
     void setFilters({ ...filters, [key]: value });
@@ -98,14 +97,9 @@ export function SkillFilterBar({ count, loading }: { count: number; loading: boo
           )}
         </div>
       </fieldset>
-      {(builtInsHidden || managedHidden) && (
+      {managedHidden && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {builtInsHidden && (
-            <span>Built-in skills are hidden. Enable “Show Codex built-in skills” in Settings.</span>
-          )}
-          {managedHidden && (
-            <span>Installer-managed skills are hidden. Enable “Show ~/.agents skills” in Settings.</span>
-          )}
+          <span>Installer-managed skills are hidden. Enable “Show ~/.agents skills” in Settings.</span>
           <Button
             variant="link"
             size="sm"

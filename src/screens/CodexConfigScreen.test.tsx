@@ -99,7 +99,6 @@ function view({
     backupLimit: 5,
     extraSkillRoots: [],
     theme: "light",
-    showSystemSkills: false,
     showAgentsDirSkills: true,
     showMissingProjects: false,
   };

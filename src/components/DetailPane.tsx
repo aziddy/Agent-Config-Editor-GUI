@@ -90,6 +90,7 @@ function SelectedDetailPane({ entity, unavailable }: { entity: AnyEntity; unavai
   const managedMemory =
     entity.kind === "memory" && entity.data.scopes.some((scope) => scope.type === "managed");
   const dir = managedMemory ? null : entityDir(entity);
+  const hasEditor = file !== null || dir !== null;
   const description = "description" in entity.data ? entity.data.description : null;
   const scope = entityScope(entity);
   const editorHint = managedMemory
@@ -148,7 +149,7 @@ function SelectedDetailPane({ entity, unavailable }: { entity: AnyEntity; unavai
             ...(entity.kind === "automation" && entity.data.agent === "codex"
               ? [{ value: "runs" as const, label: "Runs" }]
               : []),
-            { value: "editor", label: "Editor", disabled: !file && !dir },
+            { value: "editor", label: "Editor", disabled: !hasEditor },
           ]}
         />
       </div>
@@ -165,15 +166,17 @@ function SelectedDetailPane({ entity, unavailable }: { entity: AnyEntity; unavai
           <AutomationRuns automation={entity.data} active={tab === "runs"} />
         </div>
       )}
-      <div hidden={tab !== "editor"} className="min-h-0 flex-1 p-3">
-        <FileEditor root={dir} selectedPath={file} onOpenFile={openFile}>
-          {file ? (
-            <RawFileEditor key={file} path={file} readOnly={managedMemory} readOnlyHint={editorHint} />
-          ) : (
-            <p className="p-3 text-sm text-muted-foreground">Select a file to edit.</p>
-          )}
-        </FileEditor>
-      </div>
+      {hasEditor && (
+        <div hidden={tab !== "editor"} className="min-h-0 flex-1 p-3">
+          <FileEditor root={dir} selectedPath={file} onOpenFile={openFile}>
+            {file ? (
+              <RawFileEditor key={file} path={file} readOnly={managedMemory} readOnlyHint={editorHint} />
+            ) : (
+              <p className="p-3 text-sm text-muted-foreground">Select a file to edit.</p>
+            )}
+          </FileEditor>
+        </div>
+      )}
     </div>
   );
 }

@@ -21,7 +21,7 @@ vi.mock("@/lib/events", () => ({ useConfigChangedListener: () => {} }));
 const clients: QueryClient[] = [];
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  settingsQuery.mockReturnValue({ data: { showSystemSkills: true, showAgentsDirSkills: true } });
+  settingsQuery.mockReturnValue({ data: { showAgentsDirSkills: true } });
 });
 afterEach(() => {
   cleanup();
@@ -56,7 +56,7 @@ function skill(id: string, overrides: Partial<Skill> = {}): Skill {
   };
 }
 
-function view() {
+function view(additionalSkills: Skill[] = []) {
   const data: Snapshot = {
     generatedAt: "",
     homes: {
@@ -82,6 +82,7 @@ function view() {
       skill("Unreadable", { allowImplicitInvocation: null }),
       skill("Built-in", { isSystem: true, scope: { type: "system" } }),
       skill("Installed", { lockManaged: true, allowImplicitInvocation: false }),
+      ...additionalSkills,
     ],
     mcpServers: [],
     plugins: [],
@@ -160,18 +161,38 @@ it("keeps the displayed control and draft unchanged when navigation is cancelled
   expect(useUiStore.getState()).toMatchObject({ selectedId: "unsaved", detailTab: "editor" });
 });
 
-it("explains visibility settings and keeps filter controls limited to Skills", async () => {
-  settingsQuery.mockReturnValue({ data: { showSystemSkills: false, showAgentsDirSkills: false } });
+it("shows built-ins by default and explains the installer-managed visibility setting", async () => {
+  settingsQuery.mockReturnValue({ data: { showAgentsDirSkills: false } });
   view();
+  expect(screen.getByText("Built-in", { selector: "button span" })).toBeTruthy();
   await choose("Built-in", "yes");
-  expect(screen.getByText("No skills match.")).toBeTruthy();
-  expect(screen.getByText(/Enable “Show Codex built-in skills”/)).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toBe("1 skill matches");
+  expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
   await choose("Installer-managed", "yes");
   expect(screen.getByText(/Enable “Show ~\/.agents skills”/)).toBeTruthy();
   await act(async () => useUiStore.getState().setNav("mcpServer"));
   expect(screen.queryByRole("group", { name: "Skill filters" })).toBeNull();
   await act(async () => useUiStore.getState().setNav("skill"));
   expect((screen.getByRole("combobox", { name: "Built-in" }) as HTMLSelectElement).value).toBe("yes");
+});
+
+it("shows bundled Claude skills as built-ins with an invocation command and no editor", async () => {
+  view([
+    skill("simplify", {
+      agent: "claude",
+      scope: { type: "system" },
+      origin: { agent: "claude", scope: { type: "system" }, file: "", locator: { type: "bundled" } },
+      dir: "",
+      enabled: { enabled: null, editable: false, toggle: null, reason: null },
+      allowImplicitInvocation: null,
+      isSystem: true,
+    }),
+  ]);
+  await choose("Built-in", "yes");
+  expect(screen.getByRole("status").textContent).toBe("2 skills match");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: /simplify/ })));
+  expect(screen.getByText("/simplify")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("tab", { name: "Editor" }).disabled).toBe(true);
 });
 
 it("updates matching results when a refreshed snapshot changes invocation metadata", async () => {

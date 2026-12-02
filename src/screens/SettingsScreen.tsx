@@ -67,11 +67,6 @@ export function SettingsScreen() {
             className="h-8 w-24 text-sm"
           />
         </FieldRow>
-        <FieldRow label="Show Codex built-in skills">
-          <div className="pt-1.5">
-            <Switch checked={draft.showSystemSkills} onCheckedChange={(v) => set("showSystemSkills", v)} />
-          </div>
-        </FieldRow>
         <FieldRow
           label="Show ~/.agents skills"
           help="Cross-agent skills dir read by Codex, not by Claude Code."

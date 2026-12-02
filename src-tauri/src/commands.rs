@@ -11,7 +11,7 @@ use crate::model::{
     CodexSkillInvocation, DirEntryInfo, FileText, FrontmatterChange, Scope, Snapshot, WritePlan,
 };
 use crate::writeplan::{self, ApplyCtx};
-use crate::{codex, scan, settings, AppState};
+use crate::{claude, codex, scan, settings, AppState};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -77,9 +77,13 @@ pub async fn get_automation_run_activity(
 pub async fn scan_all(state: State<'_, AppState>) -> AppResult<Snapshot> {
     let settings = settings_of(&state)?;
     let homes = state.homes.clone();
-    let snapshot = tauri::async_runtime::spawn_blocking(move || scan::scan_all(&homes, &settings))
-        .await
-        .map_err(|_| AppError::conflict("Configuration scan could not finish"))?;
+    let scan = tauri::async_runtime::spawn_blocking(move || scan::scan_all(&homes, &settings));
+    let bundled = state
+        .claude_bundled_skills
+        .get_or_init(|| claude::bundled_skills::discover(&state.homes));
+    let (snapshot, bundled) = tokio::join!(scan, bundled);
+    let mut snapshot =
+        snapshot.map_err(|_| AppError::conflict("Configuration scan could not finish"))?;
     if let Some(w) = state.watcher.as_ref() {
         w.watch_homes(&state.homes);
         for p in &snapshot.projects {
@@ -88,6 +92,7 @@ pub async fn scan_all(state: State<'_, AppState>) -> AppResult<Snapshot> {
         w.watch_memories(&snapshot.memories);
         w.watch_skills(&snapshot.skills);
     }
+    snapshot.skills.extend_from_slice(bundled);
     Ok(snapshot)
 }
 

@@ -88,11 +88,20 @@ impl Scope {
     rename_all_fields = "camelCase"
 )]
 pub enum Locator {
-    JsonPointer { pointer: String },
-    TomlPath { path: Vec<String> },
-    TomlArrayItem { path: Vec<String>, index: usize },
+    JsonPointer {
+        pointer: String,
+    },
+    TomlPath {
+        path: Vec<String>,
+    },
+    TomlArrayItem {
+        path: Vec<String>,
+        index: usize,
+    },
     MarkdownFile,
     Directory,
+    /// Supplied by the agent's binary without a local configuration file.
+    Bundled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -100,6 +109,7 @@ pub enum Locator {
 pub struct Origin {
     pub agent: Agent,
     pub scope: Scope,
+    /// Empty for bundled entities.
     pub file: String,
     pub locator: Locator,
 }
@@ -164,10 +174,10 @@ pub struct Skill {
     pub agent: Agent,
     pub scope: Scope,
     pub origin: Origin,
-    /// Directory containing SKILL.md.
+    /// Directory containing SKILL.md, empty for bundled skills.
     pub dir: String,
     pub enabled: EnabledState,
-    /// Configured invocation policy; None when the policy could not be read or parsed.
+    /// Configured invocation policy, if available.
     pub allow_implicit_invocation: Option<bool>,
     pub frontmatter: Frontmatter,
     pub is_system: bool,
@@ -686,7 +696,6 @@ pub struct AppSettings {
     pub extra_skill_roots: Vec<String>,
     /// `system` | `light` | `dark`
     pub theme: String,
-    pub show_system_skills: bool,
     pub show_agents_dir_skills: bool,
     pub show_missing_projects: bool,
 }
@@ -699,7 +708,6 @@ impl Default for AppSettings {
             backup_limit: 50,
             extra_skill_roots: Vec::new(),
             theme: "system".to_string(),
-            show_system_skills: false,
             show_agents_dir_skills: true,
             show_missing_projects: false,
         }
