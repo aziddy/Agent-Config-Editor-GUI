@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { DEFAULT_SKILL_FILTERS, hasSkillFilters, type SkillFilters } from "@/lib/entities";
@@ -5,6 +6,8 @@ import { useAppSettings } from "@/lib/queries";
 import { useUiStore } from "@/state/uiStore";
 
 export function SkillFilterBar({ count, loading }: { count: number; loading: boolean }) {
+  const managedFilterId = useId();
+  const managedHelpId = `${managedFilterId}-help`;
   const filters = useUiStore((s) => s.skillFilters);
   const setFilters = useUiStore((s) => s.setSkillFilters);
   const navigationPending = useUiStore((s) => s.navigationPending);
@@ -63,14 +66,14 @@ export function SkillFilterBar({ count, loading }: { count: number; loading: boo
             <option value="no">No</option>
           </Select>
         </label>
-        <label className="space-y-1 text-xs">
-          <span
-            className="block text-muted-foreground"
-            title="Skills tracked by the ~/.agents skill installer."
-          >
+        <div className="group/managed relative text-xs">
+          <label htmlFor={managedFilterId} className="mb-1 block w-fit cursor-help text-muted-foreground">
             Installer-managed
-          </span>
+          </label>
           <Select
+            id={managedFilterId}
+            aria-describedby={managedHelpId}
+            className="peer"
             value={filters.installerManaged}
             onChange={(event) =>
               update("installerManaged", event.target.value as SkillFilters["installerManaged"])
@@ -80,7 +83,16 @@ export function SkillFilterBar({ count, loading }: { count: number; loading: boo
             <option value="yes">Yes</option>
             <option value="no">No</option>
           </Select>
-        </label>
+          <span
+            id={managedHelpId}
+            role="tooltip"
+            className="invisible absolute left-0 top-full z-20 w-64 rounded-md border bg-card px-3 py-2 text-card-foreground shadow-md group-hover/managed:visible peer-focus-visible:visible"
+          >
+            Skills in <code>~/.agents/skills/</code> whose folder names appear in{" "}
+            <code>~/.agents/.skill-lock.json</code>. Installers like <code>npx skills</code> use this file to
+            track global installs.
+          </span>
+        </div>
         <div className="ml-auto flex min-h-8 flex-wrap items-center gap-2">
           <span role="status" className="text-xs tabular-nums text-muted-foreground">
             {loading ? "Loading skills…" : count === 1 ? "1 skill matches" : `${count} skills match`}
