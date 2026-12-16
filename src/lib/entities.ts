@@ -169,7 +169,12 @@ export function entitiesOfKind(snapshot: Snapshot, kind: EntityKind): AnyEntity[
   }
 }
 
-export function entityAgents(e: AnyEntity): Agent[] {
+/** A shared skill has a Codex policy, but its files belong to the shared directory. */
+export type EntityProvider = Agent | "agentsShared";
+export type AgentFilter = "all" | EntityProvider;
+
+export function entityAgents(e: AnyEntity): EntityProvider[] {
+  if (e.kind === "skill" && e.data.isShared) return ["agentsShared"];
   return e.kind === "memory" ? e.data.agents : [e.data.agent];
 }
 
@@ -265,7 +270,7 @@ export function entitySearchText(e: AnyEntity): string {
   const parts: string[] = [
     entityName(e),
     ...entityScopes(e).flatMap((scope) => [scopeLabel(scope), scopeRoot(scope) ?? ""]),
-    ...entityAgents(e),
+    ...entityAgents(e).map((provider) => (provider === "agentsShared" ? "agents shared" : provider)),
   ];
   switch (e.kind) {
     case "skill":
@@ -331,12 +336,11 @@ function matchesSkillFilters(skill: Skill, filters: SkillFilters): boolean {
 }
 
 export interface FilterOptions {
-  agent: "all" | Agent;
+  agent: AgentFilter;
   location: LocationFilter;
   search: string;
   collapseDuplicates: boolean;
   showAgentsDirSkills: boolean;
-  agentsDir: string | null;
   memorySource?: "all" | MemorySource;
   skillFilters?: SkillFilters;
 }
@@ -360,12 +364,7 @@ export function filterEntities(
     ) {
       continue;
     }
-    if (
-      e.kind === "skill" &&
-      !opts.showAgentsDirSkills &&
-      opts.agentsDir &&
-      e.data.origin.file.startsWith(`${opts.agentsDir}/`)
-    ) {
+    if (e.kind === "skill" && !opts.showAgentsDirSkills && e.data.isShared && e.data.scope.type === "user") {
       continue;
     }
     if (search && !entitySearchText(e).includes(search)) continue;

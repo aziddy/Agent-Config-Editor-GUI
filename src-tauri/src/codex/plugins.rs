@@ -112,9 +112,13 @@ fn read_plugin(
     if let Some(rel) = manifest.get("skills").and_then(Value::as_str) {
         let skills_dir = resolve_rel(&live_dir, rel);
         for skill_md in skills::find_skill_files(&skills_dir, 2) {
-            if let Some(skill) =
-                skills::read_skill(config, &skill_md, scope.clone(), false, false, out)
-            {
+            if let Some(skill) = skills::read_skill(
+                config,
+                &skill_md,
+                scope.clone(),
+                skills::SkillSource::Codex,
+                out,
+            ) {
                 plugin.contributions.skills.push(skill.id.clone());
                 out.skills.push(skill);
             }

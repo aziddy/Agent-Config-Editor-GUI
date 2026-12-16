@@ -64,6 +64,7 @@ export interface Skill {
   allowImplicitInvocation: boolean | null;
   frontmatter: Frontmatter;
   isSystem: boolean;
+  isShared: boolean;
   lockManaged: boolean;
   contentHash: string;
   dupGroup: string | null;

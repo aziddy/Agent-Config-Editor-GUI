@@ -229,6 +229,15 @@ pub fn preview_create_automation(
 }
 
 #[tauri::command]
+pub fn preview_create_shared_skill(
+    state: State<'_, AppState>,
+    scope: Scope,
+    name: String,
+) -> AppResult<WritePlan> {
+    actions::plan_create_shared_skill(&state.homes, &scope, &name)
+}
+
+#[tauri::command]
 pub fn preview_create_entity(
     state: State<'_, AppState>,
     kind: NewEntityKind,

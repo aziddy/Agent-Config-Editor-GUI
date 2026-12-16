@@ -107,6 +107,7 @@ fn parse_skills(output: &[u8]) -> Vec<Skill> {
                 allow_implicit_invocation: None,
                 frontmatter: Frontmatter::default(),
                 is_system: true,
+                is_shared: false,
                 lock_managed: false,
                 content_hash: String::new(),
                 dup_group: None,

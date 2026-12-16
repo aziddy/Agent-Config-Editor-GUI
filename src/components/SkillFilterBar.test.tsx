@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "@/App";
 import { DEFAULT_SKILL_FILTERS } from "@/lib/entities";
 import type { Skill, Snapshot } from "@/lib/types";
+import { usePlanStore } from "@/state/planStore";
 import { useUiStore } from "@/state/uiStore";
 
-const { snapshotQuery, settingsQuery } = vi.hoisted(() => ({
+const { snapshotQuery, settingsQuery, invoke } = vi.hoisted(() => ({
   snapshotQuery: vi.fn(),
   settingsQuery: vi.fn(),
+  invoke: vi.fn(),
 }));
+vi.mock("@/lib/rpc", () => ({ rpc: invoke }));
 vi.mock("@/lib/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/queries")>()),
   useSnapshot: snapshotQuery,
@@ -22,9 +25,17 @@ const clients: QueryClient[] = [];
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   settingsQuery.mockReturnValue({ data: { showAgentsDirSkills: true } });
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
 });
 afterEach(() => {
   cleanup();
+  usePlanStore.getState().finish(null);
+  invoke.mockReset();
   for (const client of clients.splice(0)) client.clear();
   useUiStore.setState(useUiStore.getInitialState(), true);
   vi.unstubAllGlobals();
@@ -48,6 +59,7 @@ function skill(id: string, overrides: Partial<Skill> = {}): Skill {
     allowImplicitInvocation: true,
     frontmatter: { fields: {}, raw: "", present: false },
     isSystem: false,
+    isShared: false,
     lockManaged: false,
     contentHash: id,
     dupGroup: null,
@@ -56,7 +68,7 @@ function skill(id: string, overrides: Partial<Skill> = {}): Skill {
   };
 }
 
-function view(additionalSkills: Skill[] = []) {
+function view(additionalSkills: Skill[] = [], projects: Snapshot["projects"] = []) {
   const data: Snapshot = {
     generatedAt: "",
     homes: {
@@ -91,7 +103,7 @@ function view(additionalSkills: Skill[] = []) {
     hooks: [],
     automations: [],
     memories: [],
-    projects: [],
+    projects,
     dupGroups: [],
     warnings: [],
     fileHashes: {},
@@ -113,6 +125,120 @@ function view(additionalSkills: Skill[] = []) {
 async function choose(name: string, value: string) {
   await act(async () => fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } }));
 }
+
+function sharedSkill(name: string, root?: string) {
+  const scope: Skill["scope"] = root ? { type: "project", root } : { type: "user" };
+  const dir = `${root ?? "/profile"}/.agents/skills/${name}`;
+  return skill(name, {
+    isShared: true,
+    scope,
+    dir,
+    origin: { agent: "codex", scope, file: `${dir}/SKILL.md`, locator: { type: "markdownFile" } },
+  });
+}
+
+it("shows Agents Shared between All and Claude, with independent location filters and counts", async () => {
+  view([sharedSkill("personal"), sharedSkill("local", "/work/repo")]);
+  const agents = within(screen.getByRole("group", { name: "Agent" }));
+  expect(agents.getAllByRole("button").map((el) => el.textContent)).toEqual([
+    "All",
+    "Agents Shared",
+    "Claude",
+    "Codex",
+  ]);
+  expect(screen.getAllByText("Shared")).toHaveLength(2);
+  const shared = agents.getByRole("button", { name: "Agents Shared" });
+  fireEvent.click(shared);
+  expect(shared.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("status").textContent).toBe("2 skills match");
+  expect(screen.getAllByRole("switch", { name: "Enabled in Codex" })).toHaveLength(2);
+  const locations = within(screen.getByRole("group", { name: "Location" }));
+  fireEvent.click(locations.getByRole("button", { name: "User" }));
+  expect(screen.getByText("personal")).toBeTruthy();
+  expect(screen.queryByText("local")).toBeNull();
+  expect(within(screen.getByRole("button", { name: "Skills" })).getByText("1")).toBeTruthy();
+  fireEvent.click(locations.getByRole("button", { name: "Projects" }));
+  expect(screen.getByText("local")).toBeTruthy();
+  expect(screen.queryByText("personal")).toBeNull();
+  fireEvent.click(locations.getByRole("button", { name: "All" }));
+  fireEvent.click(agents.getByRole("button", { name: "Codex" }));
+  expect(screen.queryByText("Shared")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("5 skills match");
+});
+
+it("explains hidden global skills without hiding project skills", () => {
+  settingsQuery.mockReturnValue({ data: { showAgentsDirSkills: false } });
+  view([sharedSkill("personal"), sharedSkill("local", "/work/repo")]);
+  fireEvent.click(screen.getByRole("button", { name: "Agents Shared" }));
+  expect(screen.queryByText("personal")).toBeNull();
+  expect(screen.getByText("local")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Open Settings" })).toBeTruthy();
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Location" })).getByRole("button", { name: "Projects" }),
+  );
+  expect(screen.queryByRole("button", { name: "Open Settings" })).toBeNull();
+});
+
+it("previews a global or selected project shared skill and waits for Apply", async () => {
+  const root = "/work/repo";
+  view(
+    [],
+    [
+      { root, exists: true, trackedBy: ["claude"] },
+      { root: "/profile", exists: true, trackedBy: ["codex"] },
+      { root: "/missing", exists: false, trackedBy: ["codex"] },
+    ],
+  );
+  const plan = {
+    description: "Create SKILL.md",
+    path: `${root}/.agents/skills/example/SKILL.md`,
+    newText: "name: example",
+    unifiedDiff: "+name: example",
+    warnings: [],
+    extraFiles: [],
+  };
+  invoke
+    .mockResolvedValueOnce({ ...plan, path: "/profile/.agents/skills/example/SKILL.md" })
+    .mockResolvedValueOnce(plan)
+    .mockResolvedValueOnce({ path: plan.path });
+  fireEvent.click(screen.getByRole("button", { name: "Agents Shared" }));
+  const open = () => {
+    fireEvent.click(screen.getByRole("button", { name: "New skill" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Example" } });
+  };
+  open();
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Destination" }).value).toBe("agentsShared");
+  expect(screen.getByText("/profile/.agents/skills/")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create…" }));
+  const preview = await screen.findByRole("dialog", { name: plan.description });
+  expect(invoke).toHaveBeenCalledWith("preview_create_shared_skill", {
+    scope: { type: "user" },
+    name: "Example",
+  });
+  fireEvent.click(within(preview).getByRole("button", { name: "Cancel" }));
+  expect(invoke).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Location" })).getByRole("button", { name: "Projects" }),
+  );
+  open();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create…" }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Scope" }).options).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await choose("Project", root);
+  open();
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Scope" }).value).toBe(root);
+  expect(screen.getByText(`${root}/.agents/skills/`)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Create…" }));
+  expect(await screen.findByText("+name: example")).toBeTruthy();
+  expect(invoke).toHaveBeenLastCalledWith("preview_create_shared_skill", {
+    scope: { type: "project", root },
+    name: "Example",
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(invoke).toHaveBeenLastCalledWith("apply_write_plan", { plan });
+});
 
 it("combines visible controls with the skill list, result count, and stable sidebar total", async () => {
   view();

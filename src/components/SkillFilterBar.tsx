@@ -12,8 +12,13 @@ export function SkillFilterBar({ count, loading }: { count: number; loading: boo
   const setFilters = useUiStore((s) => s.setSkillFilters);
   const navigationPending = useUiStore((s) => s.navigationPending);
   const setNav = useUiStore((s) => s.setNav);
+  const shared = useUiStore((s) => s.agentFilter === "agentsShared");
+  const location = useUiStore((s) => s.locationFilter);
   const settings = useAppSettings();
-  const managedHidden = filters.installerManaged === "yes" && settings.data?.showAgentsDirSkills === false;
+  const showGlobalNotice =
+    settings.data?.showAgentsDirSkills === false &&
+    (filters.installerManaged === "yes" ||
+      (shared && (location.type === "all" || (location.type === "scope" && location.scope === "user"))));
   const update = <K extends keyof SkillFilters>(key: K, value: SkillFilters[K]) =>
     void setFilters({ ...filters, [key]: value });
 
@@ -109,9 +114,9 @@ export function SkillFilterBar({ count, loading }: { count: number; loading: boo
           )}
         </div>
       </fieldset>
-      {managedHidden && (
+      {showGlobalNotice && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span>Installer-managed skills are hidden. Enable “Show ~/.agents skills” in Settings.</span>
+          <span>Global shared skills are hidden. Enable “Show ~/.agents skills” in Settings.</span>
           <Button
             variant="link"
             size="sm"

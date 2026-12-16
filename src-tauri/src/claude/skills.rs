@@ -2,7 +2,7 @@
 //! plugin's install dir (plugin, via [`super::plugins`]).
 //!
 //! Claude Code has no enabled/disabled state for skills, so every skill is read-only with an
-//! explanatory reason. `~/.agents/skills` is a Codex location and is not read here.
+//! explanatory reason. Shared `.agents/skills` directories are scanned separately.
 
 use super::{
     clean_description, file_id, file_name, origin, project_scope, read_markdown, sorted_dir, AGENT,
@@ -66,6 +66,7 @@ fn read_skill(path: &Path, scope: &Scope, out: &mut ScanOut) -> Option<Skill> {
         allow_implicit_invocation: implicit_invocation(&parsed, path, out),
         frontmatter: parsed.frontmatter,
         is_system: false,
+        is_shared: false,
         lock_managed: false,
         content_hash: fsutil::sha256_hex(text.as_bytes()),
         dup_group: None,

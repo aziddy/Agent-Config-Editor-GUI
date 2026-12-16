@@ -44,10 +44,11 @@ export function FrontmatterEntityDetail({ entity }: { entity: Entity }) {
     <div className="space-y-4">
       <div className="space-y-1.5">
         {entity.kind === "skill" && (
-          <InfoRow label="Enabled">
+          <InfoRow label={entity.data.isShared ? "Enabled in Codex" : "Enabled"}>
             <div className="flex items-center gap-2">
               <EnabledSwitch
                 state={entity.data.enabled}
+                codexOnly={entity.data.isShared}
                 onChange={(enabled) =>
                   void requestPlan(() => rpc("preview_set_skill_enabled", { skillId: data.id, enabled }))
                 }

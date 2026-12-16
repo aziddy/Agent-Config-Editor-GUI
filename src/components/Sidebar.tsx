@@ -18,6 +18,7 @@ import {
 import type { ComponentType } from "react";
 import { LocationPicker } from "@/components/LocationPicker";
 import {
+  type AgentFilter,
   KIND_LABELS,
   KIND_ORDER,
   MEMORY_SOURCE_LABELS,
@@ -28,7 +29,7 @@ import { useSnapshot } from "@/lib/queries";
 import type { EntityKind } from "@/lib/types";
 import { useKindCounts, useMemorySourceCounts } from "@/lib/useEntities";
 import { cn } from "@/lib/utils";
-import { type AgentFilter, type NavKind, useUiStore } from "@/state/uiStore";
+import { type NavKind, useUiStore } from "@/state/uiStore";
 
 const ICONS: Record<EntityKind, ComponentType<{ className?: string }>> = {
   skill: Sparkles,
@@ -43,6 +44,7 @@ const ICONS: Record<EntityKind, ComponentType<{ className?: string }>> = {
 
 const AGENT_FILTERS: { value: AgentFilter; label: string }[] = [
   { value: "all", label: "All" },
+  { value: "agentsShared", label: "Agents Shared" },
   { value: "claude", label: "Claude" },
   { value: "codex", label: "Codex" },
 ];
@@ -113,21 +115,29 @@ export function Sidebar() {
       aria-label="Navigation"
       className={cn(
         "flex h-full min-h-0 shrink-0 flex-col border-r bg-muted/20",
-        collapsed ? "w-14" : "w-56",
+        collapsed ? "w-14" : "w-60 min-w-min",
       )}
     >
       <div hidden={collapsed} className="p-2">
-        <div className="grid grid-cols-3 rounded-md bg-muted p-0.5 text-xs">
+        <fieldset className="flex rounded-md bg-muted p-0.5 text-xs">
+          <legend className="sr-only">Agent</legend>
           {AGENT_FILTERS.map((f) => (
             <button
               key={f.value}
               type="button"
+              aria-pressed={agentFilter === f.value}
+              title={
+                f.value === "agentsShared" ? "Skills in user and project .agents/skills folders" : undefined
+              }
               onClick={() => setAgentFilter(f.value)}
               className={cn(
-                "rounded-sm py-1 font-medium transition-colors",
+                "flex-auto whitespace-nowrap rounded-sm px-1 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
                 agentFilter === f.value
                   ? "bg-background shadow-sm"
                   : "text-muted-foreground hover:text-foreground",
+                f.value === "agentsShared" &&
+                  agentFilter === f.value &&
+                  "text-violet-700 dark:text-violet-300",
                 f.value === "claude" && agentFilter === f.value && "text-claude",
                 f.value === "codex" && agentFilter === f.value && "text-codex",
               )}
@@ -135,7 +145,7 @@ export function Sidebar() {
               {f.label}
             </button>
           ))}
-        </div>
+        </fieldset>
         <LocationPicker />
       </div>
       <nav className={cn("flex-1 space-y-0.5 overflow-y-auto px-2", collapsed && "py-2")}>

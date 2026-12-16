@@ -1015,6 +1015,36 @@ pub fn plan_create_automation(
 // New skills / agents / commands and deletion
 // ---------------------------------------------------------------------------
 
+pub fn plan_create_shared_skill(homes: &Homes, scope: &Scope, name: &str) -> AppResult<WritePlan> {
+    let base = match scope {
+        Scope::User => homes.agents_dir.clone(),
+        Scope::Project { root } => {
+            let root = Path::new(root);
+            if !root.is_absolute() || !root.is_dir() {
+                return Err(AppError::invalid("choose an existing project directory"));
+            }
+            let base = root.join(".agents");
+            if crate::codex::config_toml::same_file(root, &homes.home)
+                || crate::codex::config_toml::same_file(
+                    &base.join("skills"),
+                    &homes.agents_dir.join("skills"),
+                )
+            {
+                return Err(AppError::invalid(
+                    "choose User for the global shared skills folder",
+                ));
+            }
+            base
+        }
+        _ => {
+            return Err(AppError::invalid(
+                "shared skills require user or project scope",
+            ))
+        }
+    };
+    plan_create_at(homes, base, NewEntityKind::Skill, Agent::Codex, name)
+}
+
 pub fn plan_create_entity(
     homes: &Homes,
     kind: NewEntityKind,
@@ -1022,9 +1052,11 @@ pub fn plan_create_entity(
     scope: &Scope,
     name: &str,
 ) -> AppResult<WritePlan> {
-    let slug = slugify(name);
-    if slug == "untitled" && name.trim().is_empty() {
-        return Err(AppError::invalid("name is required"));
+    if kind == NewEntityKind::Skill
+        && agent == Agent::Codex
+        && matches!(scope, Scope::Project { .. })
+    {
+        return plan_create_shared_skill(homes, scope, name);
     }
     let base: PathBuf = match (agent, scope) {
         (Agent::Claude, Scope::User) => homes.claude_dir.clone(),
@@ -1037,6 +1069,20 @@ pub fn plan_create_entity(
             ))
         }
     };
+    plan_create_at(homes, base, kind, agent, name)
+}
+
+fn plan_create_at(
+    homes: &Homes,
+    base: PathBuf,
+    kind: NewEntityKind,
+    agent: Agent,
+    name: &str,
+) -> AppResult<WritePlan> {
+    if name.trim().is_empty() {
+        return Err(AppError::invalid("name is required"));
+    }
+    let slug = slugify(name);
     let (path, text) = match (kind, agent) {
         (NewEntityKind::Skill, _) => (
             base.join("skills").join(&slug).join("SKILL.md"),
