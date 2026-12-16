@@ -2,7 +2,7 @@
 //!
 //! 1. `<codex_home>/skills/**/SKILL.md` — user skills; `.system/` holds vendor built-ins
 //!    (marked by `.codex-system-skills.marker`) → `Scope::System`, `is_system = true`.
-//! 2. `<agents_dir>/skills/*/SKILL.md` — installer managed via `<agents_dir>/.skill-lock.json`.
+//! 2. `<agents_dir>/skills/*/SKILL.md` — shared, optionally tracked by `<agents_dir>/.skill-lock.json`.
 //! 3. Plugin skills — pushed by [`super::plugins`] through [`read_skill`].
 //! 4. `<project>/.agents/skills/*/SKILL.md` for every tracked project that exists.
 //!
@@ -21,18 +21,24 @@ use walkdir::WalkDir;
 pub const SYSTEM_DIR: &str = ".system";
 pub const SYSTEM_MARKER: &str = ".codex-system-skills.marker";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SkillSource {
+    Codex,
+    Shared,
+    SharedInstallerManaged,
+}
+
 pub fn scan(ctx: &ScanCtx<'_>, config: &CodexConfig, out: &mut ScanOut) {
     // (1) <codex_home>/skills, including .system
     let root = ctx.homes.codex_home.join("skills");
     let system_root = root.join(SYSTEM_DIR);
     for skill_md in find_skill_files(&root, 4) {
-        let is_system = skill_md.starts_with(&system_root);
-        let scope = if is_system {
+        let scope = if skill_md.starts_with(&system_root) {
             Scope::System
         } else {
             Scope::User
         };
-        if let Some(skill) = read_skill(config, &skill_md, scope, is_system, false, out) {
+        if let Some(skill) = read_skill(config, &skill_md, scope, SkillSource::Codex, out) {
             out.skills.push(skill);
         }
     }
@@ -46,27 +52,36 @@ pub fn scan(ctx: &ScanCtx<'_>, config: &CodexConfig, out: &mut ScanOut) {
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let lock_managed = locked.contains(&dir_name);
-        if let Some(skill) = read_skill(config, &skill_md, Scope::User, false, lock_managed, out) {
+        let source = if locked.contains(&dir_name) {
+            SkillSource::SharedInstallerManaged
+        } else {
+            SkillSource::Shared
+        };
+        if let Some(skill) = read_skill(config, &skill_md, Scope::User, source, out) {
             out.skills.push(skill);
         }
     }
 
-    // (4) tracked projects
-    for project_root in &config.projects {
-        if !project_root.is_dir() {
-            continue;
-        }
+    // (4) Both readers have registered their projects. Visit each shared root once.
+    let projects: Vec<_> = out
+        .projects
+        .iter()
+        .filter(|p| p.exists)
+        .map(|p| PathBuf::from(&p.root))
+        .collect();
+    for project_root in projects {
         let project_skills = project_root.join(".agents").join("skills");
         // `[projects."<home>"]` is common; its `.agents/skills` is the user dir scanned above.
         if same_file(&project_skills, &agents_skills) {
             continue;
         }
         let scope = Scope::Project {
-            root: fsutil::display(project_root),
+            root: fsutil::display(&project_root),
         };
         for skill_md in find_skill_files(&project_skills, 2) {
-            if let Some(skill) = read_skill(config, &skill_md, scope.clone(), false, false, out) {
+            if let Some(skill) =
+                read_skill(config, &skill_md, scope.clone(), SkillSource::Shared, out)
+            {
                 out.skills.push(skill);
             }
         }
@@ -123,12 +138,11 @@ fn read_skill_lock(agents_dir: &Path, out: &mut ScanOut) -> HashSet<String> {
 }
 
 /// Build a [`Skill`] from one `SKILL.md`. Read failures are warnings and yield `None`.
-pub fn read_skill(
+pub(super) fn read_skill(
     config: &CodexConfig,
     skill_md: &Path,
     scope: Scope,
-    is_system: bool,
-    lock_managed: bool,
+    source: SkillSource,
     out: &mut ScanOut,
 ) -> Option<Skill> {
     let text = match read_text_opt(skill_md) {
@@ -209,6 +223,9 @@ pub fn read_skill(
         name,
         description,
         agent: Agent::Codex,
+        is_system: scope == Scope::System,
+        is_shared: source != SkillSource::Codex,
+        lock_managed: source == SkillSource::SharedInstallerManaged,
         scope: scope.clone(),
         origin: Origin {
             agent: Agent::Codex,
@@ -220,8 +237,6 @@ pub fn read_skill(
         enabled,
         allow_implicit_invocation,
         frontmatter: parsed.frontmatter,
-        is_system,
-        lock_managed,
         content_hash: fsutil::sha256_hex(text.as_bytes()),
         dup_group: None,
         body_preview: frontmatter::preview(&parsed.body, 160),

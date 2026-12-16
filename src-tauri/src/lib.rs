@@ -108,6 +108,7 @@ pub fn run() {
             commands::preview_save_automation,
             commands::preview_set_automation_status,
             commands::preview_create_automation,
+            commands::preview_create_shared_skill,
             commands::preview_create_entity,
             commands::preview_delete_path,
             commands::apply_write_plan,

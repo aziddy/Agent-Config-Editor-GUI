@@ -12,7 +12,6 @@ import type { EntityKind, MemorySource } from "@/lib/types";
 import { useUiStore } from "@/state/uiStore";
 
 function useEntityFilterOptions(): FilterOptions {
-  const snapshot = useSnapshot();
   const settings = useAppSettings();
   const agentFilter = useUiStore((s) => s.agentFilter);
   const locationFilter = useUiStore((s) => s.locationFilter);
@@ -29,18 +28,8 @@ function useEntityFilterOptions(): FilterOptions {
       memorySource,
       skillFilters,
       showAgentsDirSkills: settings.data?.showAgentsDirSkills ?? true,
-      agentsDir: snapshot.data?.homes?.agentsDir ?? null,
     }),
-    [
-      snapshot.data,
-      settings.data,
-      agentFilter,
-      locationFilter,
-      search,
-      showDuplicates,
-      memorySource,
-      skillFilters,
-    ],
+    [settings.data, agentFilter, locationFilter, search, showDuplicates, memorySource, skillFilters],
   );
 }
 

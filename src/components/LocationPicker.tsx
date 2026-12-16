@@ -15,6 +15,7 @@ import { useUiStore } from "@/state/uiStore";
 const OTHER_SCOPES = ["plugin", "system", "managed"] as const;
 
 export function LocationPicker() {
+  const shared = useUiStore((s) => s.agentFilter === "agentsShared");
   const location = useUiStore((s) => s.locationFilter);
   const setLocation = useUiStore((s) => s.setLocationFilter);
   const snapshot = useSnapshot();
@@ -95,6 +96,7 @@ export function LocationPicker() {
           </button>
         ))}
         <details
+          hidden={shared}
           ref={moreRef}
           className="relative shrink-0"
           onBlur={(event) => {

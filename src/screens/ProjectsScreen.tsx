@@ -12,7 +12,9 @@ export function ProjectsScreen() {
   const agentFilter = useUiStore((s) => s.agentFilter);
   const showMissing = settings.data?.showMissingProjects ?? false;
   const projects = (snapshot.data?.projects ?? []).filter(
-    (p) => (showMissing || p.exists) && (agentFilter === "all" || p.trackedBy.includes(agentFilter)),
+    (p) =>
+      (showMissing || p.exists) &&
+      (agentFilter === "all" || agentFilter === "agentsShared" || p.trackedBy.includes(agentFilter)),
   );
   const warnings = snapshot.data?.warnings ?? [];
   return (

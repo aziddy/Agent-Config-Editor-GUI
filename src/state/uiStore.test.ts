@@ -4,6 +4,45 @@ import { useUiStore } from "./uiStore";
 
 afterEach(() => useUiStore.setState(useUiStore.getInitialState(), true));
 
+it("opens shared skills in one guarded navigation and leaves the skills-only filter on other pages", async () => {
+  const actions = useUiStore.getState();
+  await actions.navigateToMemorySource("codexMemory");
+  await actions.setLocationFilter({ type: "scope", scope: "plugin" });
+  await actions.select("draft");
+  actions.setSearch("memory");
+  actions.toggleEntityList();
+  const guard = vi.fn(() => false);
+  actions.setNavigationGuard(guard);
+  expect(await actions.setAgentFilter("agentsShared")).toBe(false);
+  expect(useUiStore.getState()).toMatchObject({
+    nav: "memory",
+    memorySource: "codexMemory",
+    agentFilter: "all",
+    selectedId: "draft",
+    search: "memory",
+  });
+  guard.mockReturnValue(true);
+  expect(await actions.setAgentFilter("agentsShared")).toBe(true);
+  expect(guard).toHaveBeenCalledTimes(2);
+  expect(useUiStore.getState()).toMatchObject({
+    nav: "skill",
+    memorySource: "all",
+    agentFilter: "agentsShared",
+    selectedId: null,
+    locationFilter: { type: "all" },
+    search: "",
+    entityListCollapsed: false,
+  });
+  const locationFilter = { type: "project", root: "/work/repo" } as const;
+  await actions.setLocationFilter(locationFilter);
+  await actions.setNav("plugin");
+  expect(useUiStore.getState()).toMatchObject({ agentFilter: "all", nav: "plugin" });
+  await actions.setAgentFilter("agentsShared");
+  expect(useUiStore.getState()).toMatchObject({ agentFilter: "agentsShared", locationFilter });
+  await actions.navigateToMemorySource("instruction");
+  expect(useUiStore.getState()).toMatchObject({ agentFilter: "all", nav: "memory" });
+});
+
 it("retains skill filters across navigation and agents, then clears them for direct skill links", async () => {
   const actions = useUiStore.getState();
   const skillFilters = {

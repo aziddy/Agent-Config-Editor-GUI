@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  type AgentFilter,
   DEFAULT_SKILL_FILTERS,
   hasSkillFilters,
   type LocationFilter,
@@ -8,7 +9,6 @@ import {
 } from "@/lib/entities";
 import type { EntityKind, MemorySource } from "@/lib/types";
 
-export type AgentFilter = "all" | "claude" | "codex";
 export type NavKind = EntityKind | "projects" | "codexConfig" | "codexSettings" | "settings";
 export type DetailTab = "overview" | "runs" | "editor";
 export type NavigationGuard = () => boolean | Promise<boolean>;
@@ -59,6 +59,10 @@ function sameLocation(a: LocationFilter, b: LocationFilter): boolean {
   return true;
 }
 
+function agentForNav(agent: AgentFilter, nav: NavKind): AgentFilter {
+  return agent === "agentsShared" && nav !== "skill" ? "all" : agent;
+}
+
 export const useUiStore = create<UiState>((set, get) => ({
   agentFilter: "all",
   locationFilter: { type: "all" },
@@ -106,6 +110,25 @@ export const useUiStore = create<UiState>((set, get) => ({
     }),
   setAgentFilter: (agentFilter) => {
     if (agentFilter === get().agentFilter) return Promise.resolve(true);
+    if (agentFilter === "agentsShared") {
+      return get().requestNavigation(() =>
+        set((s) => ({
+          agentFilter,
+          nav: "skill",
+          locationFilter:
+            s.locationFilter.type === "scope" &&
+            s.locationFilter.scope !== "user" &&
+            s.locationFilter.scope !== "project"
+              ? { type: "all" }
+              : s.locationFilter,
+          search: s.nav === "skill" ? s.search : "",
+          memorySource: "all",
+          selectedId: null,
+          detailTab: "overview",
+          entityListCollapsed: false,
+        })),
+      );
+    }
     return get().requestNavigation(() =>
       set((s) => ({
         agentFilter,
@@ -134,14 +157,15 @@ export const useUiStore = create<UiState>((set, get) => ({
   navigateToMemorySource: (memorySource) => {
     if (get().nav === "memory" && memorySource === get().memorySource) return Promise.resolve(true);
     return get().requestNavigation(() =>
-      set({
+      set((s) => ({
+        agentFilter: agentForNav(s.agentFilter, "memory"),
         nav: "memory",
         memorySource,
         selectedId: null,
         search: "",
         detailTab: "overview",
         entityListCollapsed: false,
-      }),
+      })),
     );
   },
   setNav: (nav) => {
@@ -150,6 +174,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     return get().requestNavigation(() =>
       set((s) => ({
         nav,
+        agentFilter: agentForNav(s.agentFilter, nav),
         selectedId: null,
         search: "",
         detailTab: "overview",
@@ -175,6 +200,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     return get().requestNavigation(() =>
       set((s) => ({
         nav,
+        agentFilter: agentForNav(s.agentFilter, nav),
         selectedId,
         memorySource: nav === "memory" ? "all" : s.memorySource,
         skillFilters: nav === "skill" ? DEFAULT_SKILL_FILTERS : s.skillFilters,

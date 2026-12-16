@@ -181,6 +181,8 @@ pub struct Skill {
     pub allow_implicit_invocation: Option<bool>,
     pub frontmatter: Frontmatter,
     pub is_system: bool,
+    /// Discovered in the user or a project's `.agents/skills` directory.
+    pub is_shared: bool,
     /// Present in `~/.agents/.skill-lock.json` (installer managed).
     pub lock_managed: bool,
     pub content_hash: String,

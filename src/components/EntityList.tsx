@@ -56,7 +56,7 @@ export function EntityList({
                 {row.duplicateCount > 0 && (
                   <span
                     className="inline-flex items-center gap-0.5 rounded bg-muted px-1 text-[10px] text-muted-foreground"
-                    title={`Identical copy in ${row.duplicateCount} other project${row.duplicateCount === 1 ? "" : "s"}`}
+                    title={`Identical copy in ${row.duplicateCount} other location${row.duplicateCount === 1 ? "" : "s"}`}
                   >
                     <Copy className="h-2.5 w-2.5" />+{row.duplicateCount}
                   </span>
@@ -81,7 +81,11 @@ export function EntityList({
             </button>
             {row.enabled && (
               <div className="pt-0.5">
-                <EnabledSwitch state={row.enabled} onChange={row.onToggle} />
+                <EnabledSwitch
+                  state={row.enabled}
+                  onChange={row.onToggle}
+                  codexOnly={row.entity.kind === "skill" && row.entity.data.isShared}
+                />
               </div>
             )}
           </li>

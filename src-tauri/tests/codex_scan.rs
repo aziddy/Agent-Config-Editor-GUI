@@ -77,6 +77,7 @@ fn invocation_policy_is_scanned_for_user_system_installer_plugin_and_project_ski
             .find(|skill| skill.name == name)
             .unwrap();
         assert_eq!(skill.allow_implicit_invocation, Some(true));
+        assert_eq!(skill.is_shared, matches!(name, "locked" | "proj"), "{name}");
         let metadata = Path::new(&skill.dir).join("agents/openai.yaml");
         fs::create_dir_all(metadata.parent().unwrap()).unwrap();
         fs::write(metadata, "policy: {allow_implicit_invocation: false}\n").unwrap();

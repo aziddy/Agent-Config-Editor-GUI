@@ -121,6 +121,10 @@ export type AceRpc = {
   preview_save_automation: { args: { id: string; patch: AutomationPatch }; result: WritePlan };
   preview_set_automation_status: { args: { id: string; status: string }; result: WritePlan };
   preview_create_automation: { args: { input: AutomationCreateInput }; result: WritePlan };
+  preview_create_shared_skill: {
+    args: { scope: Extract<Scope, { type: "user" | "project" }>; name: string };
+    result: WritePlan;
+  };
   preview_create_entity: {
     args: { kind: NewEntityKind; agent: Agent; scope: Scope; name: string };
     result: WritePlan;

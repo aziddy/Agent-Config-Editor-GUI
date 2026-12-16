@@ -44,6 +44,7 @@ function skill(
     allowImplicitInvocation: true,
     frontmatter: { fields: {}, raw: "", present: true },
     isSystem: scope.type === "system",
+    isShared: false,
     lockManaged: false,
     contentHash: "abc",
     dupGroup,
@@ -79,10 +80,36 @@ const base: FilterOptions = {
   search: "",
   collapseDuplicates: true,
   showAgentsDirSkills: true,
-  agentsDir: null,
 };
 
 describe("filterEntities", () => {
+  it("separates shared skills from Codex and Claude before collapsing identical files", () => {
+    const claude = skill("claude", "same", { type: "user" });
+    const codex = skill("codex", "same", { type: "user" }, "codex");
+    const global = skill("global", "same", { type: "user" }, "codex");
+    const project = skill("project", "same", "/work/repo", "codex");
+    const other = skill("other", null, "/work/other", "codex");
+    for (const entry of [global, project, other]) entry.data.isShared = true;
+    const skills = [claude, codex, global, project, other];
+    const ids = (options: Partial<FilterOptions>) =>
+      filterEntities(skills, { ...base, collapseDuplicates: false, ...options }).map(
+        ({ entity }) => entity.data.id,
+      );
+    expect(ids({ agent: "all" })).toEqual(["claude", "codex", "global", "project", "other"]);
+    expect(ids({ agent: "codex" })).toEqual(["codex"]);
+    expect(ids({ agent: "claude" })).toEqual(["claude"]);
+    expect(ids({ agent: "agentsShared", location: { type: "scope", scope: "user" } })).toEqual(["global"]);
+    expect(ids({ agent: "agentsShared", location: { type: "project", root: "/work/repo" } })).toEqual([
+      "project",
+    ]);
+    expect(ids({ agent: "agentsShared", showAgentsDirSkills: false })).toEqual(["project", "other"]);
+    expect(ids({ agent: "all", search: "agents shared" })).toEqual(["global", "project", "other"]);
+    expect(filterEntities(skills, { ...base, agent: "agentsShared" })).toEqual([
+      { entity: global, duplicateCount: 1 },
+      { entity: other, duplicateCount: 0 },
+    ]);
+  });
+
   it("collapses duplicate groups into one row with a count", () => {
     const rows = filterEntities([skill("a", "g1", "/r1"), skill("b", "g1", "/r2"), skill("c", null, "/r3")], {
       ...base,
@@ -174,12 +201,12 @@ describe("filterEntities", () => {
     expect(filterEntities(entities, { ...base, search: "no match" })).toEqual([]);
     const agentsSkill = skill("agents", null, { type: "user" }, "codex");
     agentsSkill.data.origin.file = "/home/test/.agents/skills/shared/SKILL.md";
+    agentsSkill.data.isShared = true;
     expect(
       filterEntities([agentsSkill], {
         ...base,
         location: { type: "scope", scope: "user" },
         showAgentsDirSkills: false,
-        agentsDir: "/home/test/.agents",
       }),
     ).toEqual([]);
   });
@@ -239,6 +266,7 @@ describe("skill filters", () => {
     builtIn.data.enabled.enabled = true;
     const managed = skill("managed", null, { type: "user" }, "codex");
     managed.data.lockManaged = true;
+    managed.data.isShared = true;
     managed.data.allowImplicitInvocation = false;
     managed.data.enabled.enabled = true;
     managed.data.origin.file = "/profile/.agents/skills/managed/SKILL.md";
@@ -284,7 +312,6 @@ describe("skill filters", () => {
       filterEntities(examples(), {
         ...base,
         showAgentsDirSkills: false,
-        agentsDir: "/profile/.agents",
         skillFilters: { ...DEFAULT_SKILL_FILTERS, installerManaged: "yes" },
       }),
     ).toEqual([]);

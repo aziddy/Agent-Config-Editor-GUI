@@ -69,7 +69,7 @@ export function SettingsScreen() {
         </FieldRow>
         <FieldRow
           label="Show ~/.agents skills"
-          help="Cross-agent skills dir read by Codex, not by Claude Code."
+          help="Show global shared skills in All and Agents Shared. Project skills stay visible."
         >
           <div className="pt-1.5">
             <Switch
