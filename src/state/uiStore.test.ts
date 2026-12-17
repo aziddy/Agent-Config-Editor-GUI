@@ -49,6 +49,7 @@ it("retains skill filters across navigation and agents, then clears them for dir
     ...DEFAULT_SKILL_FILTERS,
     invocation: "blocked" as const,
     installerManaged: "yes" as const,
+    metadata: [{ key: "author", mode: "has" as const }],
   };
   await actions.select("current-skill");
   actions.setDetailTab("editor");
@@ -102,6 +103,22 @@ it("guards clearing skill filters and preserves the other filters", async () => 
     agentFilter: "codex",
     locationFilter: { type: "project", root: "/work/repo" },
   });
+});
+
+it("keeps the draft for identical metadata conditions and clears metadata-only filters on direct links", async () => {
+  const actions = useUiStore.getState();
+  const filter = { key: "app-to-run-in", mode: "exclude", value: "cmux" } as const;
+  await actions.setSkillFilters({ ...DEFAULT_SKILL_FILTERS, metadata: [filter] });
+  await actions.select("current");
+  actions.setDetailTab("editor");
+  const guard = vi.fn(() => true);
+  actions.setNavigationGuard(guard);
+  await actions.setSkillFilters({ ...DEFAULT_SKILL_FILTERS, metadata: [{ ...filter }] });
+  expect(guard).not.toHaveBeenCalled();
+  expect(useUiStore.getState()).toMatchObject({ selectedId: "current", detailTab: "editor" });
+  await actions.navigateToEntity("skill", "current");
+  expect(guard).toHaveBeenCalledOnce();
+  expect(useUiStore.getState().skillFilters).toEqual(DEFAULT_SKILL_FILTERS);
 });
 
 it("starts expanded and folds each sidebar without resetting the current edit or filters", () => {

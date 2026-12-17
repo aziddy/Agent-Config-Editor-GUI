@@ -6,8 +6,10 @@ import {
   type FilterOptions,
   filterEntities,
   findEntity,
+  isEntityVisible,
 } from "@/lib/entities";
 import { useAppSettings, useSnapshot } from "@/lib/queries";
+import { collectSkillMetadata } from "@/lib/skillMetadata";
 import type { EntityKind, MemorySource } from "@/lib/types";
 import { useUiStore } from "@/state/uiStore";
 
@@ -40,6 +42,17 @@ export function useFilteredEntities(kind: EntityKind) {
     () => (snapshot.data ? filterEntities(entitiesOfKind(snapshot.data, kind), options) : []),
     [snapshot.data, kind, options],
   );
+}
+
+export function useSkillMetadataFields() {
+  const skills = useSnapshot().data?.skills;
+  const { agent, location, showAgentsDirSkills } = useEntityFilterOptions();
+  return useMemo(() => {
+    const options = { agent, location, showAgentsDirSkills };
+    return collectSkillMetadata(
+      (skills ?? []).filter((data) => isEntityVisible({ kind: "skill", data }, options)),
+    );
+  }, [skills, agent, location, showAgentsDirSkills]);
 }
 
 export function useSelectedEntity() {

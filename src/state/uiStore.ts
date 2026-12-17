@@ -6,6 +6,7 @@ import {
   type LocationFilter,
   MEMORY_SOURCE_AGENTS,
   type SkillFilters,
+  sameSkillFilters,
 } from "@/lib/entities";
 import type { EntityKind, MemorySource } from "@/lib/types";
 
@@ -148,10 +149,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     return get().requestNavigation(() => set({ locationFilter, selectedId: null, detailTab: "overview" }));
   },
   setSkillFilters: (skillFilters) => {
-    const current = get().skillFilters;
-    if ((Object.keys(current) as (keyof SkillFilters)[]).every((key) => current[key] === skillFilters[key])) {
-      return Promise.resolve(true);
-    }
+    if (sameSkillFilters(get().skillFilters, skillFilters)) return Promise.resolve(true);
     return get().requestNavigation(() => set({ skillFilters, selectedId: null, detailTab: "overview" }));
   },
   navigateToMemorySource: (memorySource) => {

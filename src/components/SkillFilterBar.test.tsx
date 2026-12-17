@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "@/App";
 import { DiffDialog } from "@/components/DiffDialog";
 import { DEFAULT_SKILL_FILTERS } from "@/lib/entities";
-import type { Skill, Snapshot } from "@/lib/types";
+import type { JsonMap, Skill, Snapshot } from "@/lib/types";
 import { FrontmatterEntityDetail } from "@/screens/detail/FrontmatterEntityDetail";
 import { usePlanStore } from "@/state/planStore";
 import { useUiStore } from "@/state/uiStore";
@@ -139,6 +139,17 @@ function sharedSkill(name: string, root?: string) {
     dir,
     origin: { agent: "codex", scope, file: `${dir}/SKILL.md`, locator: { type: "markdownFile" } },
   });
+}
+
+function taggedSkill(name: string, metadata: JsonMap, root?: string): Skill {
+  return {
+    ...sharedSkill(name, root),
+    frontmatter: { fields: { metadata }, raw: "", present: true },
+  };
+}
+
+async function clickButton(name: string) {
+  await act(async () => fireEvent.click(screen.getByRole("button", { name })));
 }
 
 function overview(data: Skill, readOnly = false) {
@@ -419,6 +430,104 @@ it("offers unknown invocation and Claude's absent enable switch as distinct filt
   await choose("Enabled state", "notApplicable");
   expect(screen.getByText("Claude manual")).toBeTruthy();
   expect(screen.queryByText("Automatic")).toBeNull();
+});
+
+it("combines metadata values and presence checks with the Skills toolbar, then removes and clears them", async () => {
+  view([
+    taggedSkill("Review", { author: "Alex Zidros", "designed-for": "large repos" }),
+    taggedSkill("Workspace", { author: "Alex Zidros", "app-to-run-in": "cmux" }),
+    taggedSkill("Personal", { author: "Lee", "designed-for": "personal" }),
+    sharedSkill("Untagged"),
+  ]);
+  await clickButton("Agents Shared");
+  await clickButton("Metadata");
+  await choose("Metadata field", "author");
+  await choose("Value", "Alex Zidros");
+  await clickButton("Add filter");
+  expect(screen.getByRole("status").textContent).toBe("2 skills match");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add filter" }).disabled).toBe(true);
+  expect(screen.getByRole("option", { name: "Lee" })).toBeTruthy();
+  await choose("Metadata field", "app-to-run-in");
+  await choose("Condition", "exclude");
+  await clickButton("Add filter");
+  expect(screen.getByRole("status").textContent).toBe("1 skill matches");
+  expect(screen.getByText("Review")).toBeTruthy();
+  expect(within(screen.getByRole("button", { name: "Skills" })).getByText("4")).toBeTruthy();
+
+  await choose("Metadata field", "designed-for");
+  await choose("Condition", "missing");
+  expect(screen.queryByRole("combobox", { name: "Value" })).toBeNull();
+  await clickButton("Add filter");
+  expect(screen.getByText("No skills match.")).toBeTruthy();
+  await choose("Condition", "has");
+  await clickButton("Add filter");
+  expect(screen.getByRole("status").textContent).toBe("1 skill matches");
+  await clickButton("Metadata");
+  expect(screen.queryByRole("combobox", { name: "Metadata field" })).toBeNull();
+  await clickButton("Remove Include author = Alex Zidros");
+  expect(screen.getByRole("status").textContent).toBe("2 skills match");
+  await choose("Enabled state", "disabled");
+  expect(screen.getByText("No skills match.")).toBeTruthy();
+  await clickButton("Clear skill filters");
+  expect(screen.queryByRole("list", { name: "Active metadata filters" })).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("4 skills match");
+});
+
+it("discovers safe choices within the agent, location and visibility settings independently of search", async () => {
+  settingsQuery.mockReturnValue({ data: { showAgentsDirSkills: false } });
+  view([
+    taggedSkill("Hidden", { global: "hidden" }),
+    taggedSkill("Project", { team: "Platform", "api-token": "hidden" }, "/work/repo"),
+    { ...skill("Local"), frontmatter: { fields: { metadata: { custom: true } }, raw: "", present: true } },
+  ]);
+  await clickButton("Metadata");
+  await act(async () => useUiStore.getState().setSearch("nothing matches"));
+  const options = () =>
+    within(screen.getByRole("combobox", { name: "Metadata field" }))
+      .getAllByRole("option")
+      .map((item) => item.textContent);
+  expect(options()).toEqual(["custom", "team"]);
+  await clickButton("Agents Shared");
+  expect(options()).toEqual(["team"]);
+  expect(screen.queryByText("hidden")).toBeNull();
+  await clickButton("User");
+  expect(screen.getByText(/No filterable SKILL.md metadata/)).toBeTruthy();
+});
+
+it("preserves a draft when adding a metadata condition or removing one is cancelled", async () => {
+  view([taggedSkill("Tagged", { team: "Platform" })]);
+  await clickButton("Metadata");
+  const draft = { selectedId: "unsaved", detailTab: "editor", navigationGuard: () => false } as const;
+  act(() => useUiStore.setState(draft));
+  await clickButton("Add filter");
+  expect(useUiStore.getState()).toMatchObject({ ...draft, skillFilters: DEFAULT_SKILL_FILTERS });
+  act(() => useUiStore.getState().setNavigationGuard(null));
+  await clickButton("Add filter");
+  act(() => useUiStore.setState(draft));
+  await clickButton("Remove Include team = Platform");
+  expect(useUiStore.getState()).toMatchObject(draft);
+  expect(screen.getByRole("status").textContent).toBe("1 skill matches");
+});
+
+it("refreshes metadata choices without silently dropping an active condition", async () => {
+  const { data, rerender } = view([taggedSkill("Tagged", { team: "Platform" })]);
+  await clickButton("Metadata");
+  await clickButton("Add filter");
+  const skills = data.skills.map((entry) =>
+    entry.id === "Tagged" ? taggedSkill("Tagged", { team: "Support" }) : entry,
+  );
+  snapshotQuery.mockReturnValue({ data: { ...data, skills }, isPending: false, isFetching: false });
+  rerender(
+    <QueryClientProvider client={clients[0]!}>
+      <App />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("status").textContent).toBe("0 skills match");
+  expect(screen.getByRole("option", { name: "Support" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Platform" })).toBeNull();
+  await clickButton("Remove Include team = Platform");
+  expect(screen.getByRole("status").textContent).toBe("7 skills match");
+  expect(screen.queryByRole("button", { name: "Clear skill filters" })).toBeNull();
 });
 
 it("keeps the displayed control and draft unchanged when navigation is cancelled", async () => {

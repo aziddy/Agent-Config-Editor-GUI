@@ -1,3 +1,4 @@
+import { matchesSkillMetadata, type SkillMetadataFilter } from "./skillMetadata";
 import type {
   Agent,
   Automation,
@@ -316,6 +317,7 @@ export interface SkillFilters {
   enabled: "all" | "enabled" | "disabled" | "notApplicable";
   builtIn: "all" | "yes" | "no";
   installerManaged: "all" | "yes" | "no";
+  metadata: readonly SkillMetadataFilter[];
 }
 
 export const DEFAULT_SKILL_FILTERS: Readonly<SkillFilters> = {
@@ -323,10 +325,25 @@ export const DEFAULT_SKILL_FILTERS: Readonly<SkillFilters> = {
   enabled: "all",
   builtIn: "all",
   installerManaged: "all",
+  metadata: [],
 };
 
+export function sameSkillFilters(a: SkillFilters, b: SkillFilters): boolean {
+  return (
+    a.invocation === b.invocation &&
+    a.enabled === b.enabled &&
+    a.builtIn === b.builtIn &&
+    a.installerManaged === b.installerManaged &&
+    a.metadata.length === b.metadata.length &&
+    a.metadata.every(({ key, mode, value }, index) => {
+      const other = b.metadata[index];
+      return other?.key === key && other.mode === mode && other.value === value;
+    })
+  );
+}
+
 export function hasSkillFilters(filters: SkillFilters): boolean {
-  return Object.values(filters).some((value) => value !== "all");
+  return !sameSkillFilters(filters, DEFAULT_SKILL_FILTERS);
 }
 
 function matchesSkillFilters(skill: Skill, filters: SkillFilters): boolean {
@@ -339,7 +356,7 @@ function matchesSkillFilters(skill: Skill, filters: SkillFilters): boolean {
   if (filters.installerManaged !== "all" && skill.lockManaged !== (filters.installerManaged === "yes")) {
     return false;
   }
-  return true;
+  return matchesSkillMetadata(skill, filters.metadata);
 }
 
 export interface FilterOptions {
@@ -352,6 +369,21 @@ export interface FilterOptions {
   skillFilters?: SkillFilters;
 }
 
+/** Shared by the list and metadata choices, before search, skill filters, or duplicate collapsing. */
+export function isEntityVisible(
+  e: AnyEntity,
+  opts: Pick<FilterOptions, "agent" | "location" | "showAgentsDirSkills">,
+): boolean {
+  if (opts.agent !== "all" && !entityAgents(e).includes(opts.agent)) return false;
+  if (!entityScopes(e).some((scope) => matchesLocation(scope, opts.location))) return false;
+  return !(
+    e.kind === "skill" &&
+    !opts.showAgentsDirSkills &&
+    e.data.isShared &&
+    e.data.scope.type === "user"
+  );
+}
+
 /** Duplicate members other than the first of their group are hidden; the survivor gets a count. */
 export function filterEntities(
   entities: AnyEntity[],
@@ -361,17 +393,13 @@ export function filterEntities(
   const search = opts.search.trim().toLowerCase();
   const out: { entity: AnyEntity; duplicateCount: number }[] = [];
   for (const e of entities) {
-    if (opts.agent !== "all" && !entityAgents(e).includes(opts.agent)) continue;
-    if (!entityScopes(e).some((scope) => matchesLocation(scope, opts.location))) continue;
+    if (!isEntityVisible(e, opts)) continue;
     if (
       e.kind === "memory" &&
       opts.memorySource &&
       opts.memorySource !== "all" &&
       e.data.source !== opts.memorySource
     ) {
-      continue;
-    }
-    if (e.kind === "skill" && !opts.showAgentsDirSkills && e.data.isShared && e.data.scope.type === "user") {
       continue;
     }
     if (search && !entitySearchText(e).includes(search)) continue;

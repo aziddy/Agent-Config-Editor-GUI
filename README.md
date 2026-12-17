@@ -6,7 +6,13 @@ Choose **Agents Shared** in the sidebar to browse shared skills. **User** shows 
 
 Under **Automatic invocation**, shared skills have two switches. **Codex** edits `policy.allow_implicit_invocation` in `agents/openai.yaml`. **Antigravity / Claude Code** edits `disable-model-invocation` in `SKILL.md`. Turning either switch on allows automatic use. **Allow both** and **Block both** preview every changed file together before you click **Apply**. See [sharing skills](docs/learning/sharing-skills.md) for manual invocation and Claude Code discovery.
 
-The **Skills** list filters by implicit invocation, enabled state, built-in status, and installer-managed status. Missing invocation settings allow automatic use. **Mixed** means the two settings disagree. **Unknown** means at least one setting is unreadable or unavailable. Claude skills have **No enable switch**. Filters combine with agent, location, and search, respect visibility settings, and remain selected during the current app session. **Clear skill filters** resets just these four controls.
+The **Skills** list filters by implicit invocation, enabled state, built-in status, installer-managed status, and metadata. Missing invocation settings allow automatic use. **Mixed** means the two settings disagree. **Unknown** means at least one setting is unreadable or unavailable. Claude skills have **No enable switch**. Filters combine with agent, location, and search, respect visibility settings, and remain selected during the current app session. **Clear skill filters** resets all skill filters and keeps the agent, location, and search.
+
+Open **Metadata** to filter by fields under `metadata` in the YAML frontmatter of `SKILL.md`. The picker discovers fields and values for the selected agent and location and omits secret-looking keys. Choose a field and condition, then click **Add filter**. Click an active filter to remove it.
+
+- **Include** and **Exclude** match a whole value or list item, ignoring case and surrounding whitespace. For example, include `author = Alex Zidros` and exclude `app-to-run-in = cmux` to keep that author's skills that use another app or specify no app.
+- **Has field** and **Missing field** check whether the key exists, even if its value is empty.
+- Included values for the same field are alternatives. Different fields must all match, and a matching exclusion always removes the skill. To change a value from included to excluded or vice versa, add it again with the new condition.
 
 Select a Codex automation and open **Runs** to read its local run history, including archived conversations and expandable tool activity. History refreshes while visible, loads large outputs in chunks, and never changes the automation or marks a run read, accepted, or archived.
 
