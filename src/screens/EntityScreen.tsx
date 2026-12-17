@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   type AnyEntity,
   basename,
+  invocationStatus,
   KIND_LABELS,
   locationFilterLabel,
   MEMORY_SOURCE_LABELS,
@@ -33,8 +34,8 @@ function useRowBuilder() {
           subtitle: s.description ?? s.dir,
           enabled: s.enabled,
           warning:
-            s.allowImplicitInvocation === null && s.origin.locator.type !== "bundled"
-              ? "Invocation policy could not be read; see scan warnings"
+            invocationStatus(s) === "unknown" && s.origin.locator.type !== "bundled"
+              ? "Invocation policy could not be read. See scan warnings."
               : undefined,
           onToggle: (enabled) =>
             void requestPlan(() => rpc("preview_set_skill_enabled", { skillId: s.id, enabled })),

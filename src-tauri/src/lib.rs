@@ -104,6 +104,7 @@ pub fn run() {
             commands::preview_set_skill_enabled,
             commands::get_codex_skill_invocation,
             commands::preview_set_codex_skill_invocation,
+            commands::preview_set_shared_skill_invocation,
             commands::preview_save_frontmatter,
             commands::preview_save_automation,
             commands::preview_set_automation_status,

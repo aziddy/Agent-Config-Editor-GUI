@@ -27,18 +27,24 @@ export function useApplyPlan() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (plan: WritePlan) => rpc("apply_write_plan", { plan }),
-    onSuccess: (result, plan) => {
+    onSettled: (_result, error, plan) => {
+      // A paired edit can fail after the first file has been backed up and restored.
+      if (error && !plan.paired) return;
       void qc.invalidateQueries({ queryKey: queryKeys.snapshot });
-      void qc.invalidateQueries({ queryKey: queryKeys.file(plan.path) });
-      if (plan.sourcePath) {
-        void qc.invalidateQueries({ queryKey: queryKeys.file(plan.sourcePath) });
-        void qc.invalidateQueries({ queryKey: queryKeys.backups(plan.sourcePath) });
+      for (const file of [plan, plan.paired]) {
+        if (!file) continue;
+        for (const path of new Set([file.path, file.sourcePath])) {
+          if (!path) continue;
+          void qc.invalidateQueries({ queryKey: queryKeys.file(path) });
+          void qc.invalidateQueries({ queryKey: queryKeys.backups(path) });
+        }
       }
       for (const extra of plan.extraFiles) {
         void qc.invalidateQueries({ queryKey: queryKeys.file(extra.path) });
       }
       void qc.invalidateQueries({ queryKey: ["dir"] });
-      void qc.invalidateQueries({ queryKey: queryKeys.backups(plan.path) });
+    },
+    onSuccess: (result, plan) => {
       toast.success(plan.description, {
         description: result.backupPath ? "Backup saved" : undefined,
       });

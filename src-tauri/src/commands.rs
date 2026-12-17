@@ -192,6 +192,25 @@ pub fn preview_set_codex_skill_invocation(
 }
 
 #[tauri::command]
+pub fn preview_set_shared_skill_invocation(
+    state: State<'_, AppState>,
+    skill_id: String,
+    target: actions::SharedInvocationTarget,
+    allowed: bool,
+    skill_hash: String,
+    policy_hash: Option<String>,
+) -> AppResult<WritePlan> {
+    actions::plan_set_shared_skill_invocation(
+        &state.homes,
+        &skill_id,
+        target,
+        allowed,
+        skill_hash,
+        policy_hash,
+    )
+}
+
+#[tauri::command]
 pub fn preview_save_frontmatter(
     state: State<'_, AppState>,
     path: String,

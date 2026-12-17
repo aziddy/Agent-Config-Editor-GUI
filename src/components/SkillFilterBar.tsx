@@ -32,7 +32,7 @@ export function SkillFilterBar({ count, loading }: { count: number; loading: boo
         <label className="space-y-1 text-xs">
           <span
             className="block text-muted-foreground"
-            title="Whether the agent may automatically use the skill, independently of its enabled state."
+            title="Whether automatic use is allowed. Mixed means the Codex and SKILL.md settings disagree."
           >
             Implicit invocation
           </span>
@@ -43,6 +43,7 @@ export function SkillFilterBar({ count, loading }: { count: number; loading: boo
             <option value="all">All</option>
             <option value="allowed">Allowed</option>
             <option value="blocked">Blocked</option>
+            <option value="mixed">Mixed</option>
             <option value="unknown">Unknown</option>
           </Select>
         </label>

@@ -3,7 +3,14 @@ import type { ReactNode } from "react";
 import { AgentBadge } from "@/components/AgentBadge";
 import { EnabledSwitch } from "@/components/EnabledSwitch";
 import { ScopeBadges } from "@/components/ScopeBadge";
-import { type AnyEntity, entityAgents, entityName, entityScopes, MEMORY_SOURCE_LABELS } from "@/lib/entities";
+import {
+  type AnyEntity,
+  entityAgents,
+  entityName,
+  entityScopes,
+  invocationStatus,
+  MEMORY_SOURCE_LABELS,
+} from "@/lib/entities";
 import type { EnabledState } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/state/uiStore";
@@ -72,6 +79,14 @@ export function EntityList({
                   <AgentBadge key={agent} agent={agent} />
                 ))}
                 <ScopeBadges scopes={entityScopes(row.entity)} />
+                {row.entity.kind === "skill" && invocationStatus(row.entity.data) === "mixed" && (
+                  <span
+                    className="rounded bg-amber-500/10 px-1.5 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+                    title="Codex and SKILL.md disagree on automatic invocation"
+                  >
+                    Mixed
+                  </span>
+                )}
                 {row.entity.kind === "memory" && (
                   <span className="text-[10px] text-muted-foreground">
                     {MEMORY_SOURCE_LABELS[row.entity.data.source]}

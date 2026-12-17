@@ -3,8 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "@/App";
+import { DiffDialog } from "@/components/DiffDialog";
 import { DEFAULT_SKILL_FILTERS } from "@/lib/entities";
 import type { Skill, Snapshot } from "@/lib/types";
+import { FrontmatterEntityDetail } from "@/screens/detail/FrontmatterEntityDetail";
 import { usePlanStore } from "@/state/planStore";
 import { useUiStore } from "@/state/uiStore";
 
@@ -57,6 +59,7 @@ function skill(id: string, overrides: Partial<Skill> = {}): Skill {
     dir: `/profile/.codex/skills/${id}`,
     enabled: { enabled: true, editable: false, toggle: null, reason: null },
     allowImplicitInvocation: true,
+    sharedFrontmatterInvocation: null,
     frontmatter: { fields: {}, raw: "", present: false },
     isSystem: false,
     isShared: false,
@@ -131,11 +134,155 @@ function sharedSkill(name: string, root?: string) {
   const dir = `${root ?? "/profile"}/.agents/skills/${name}`;
   return skill(name, {
     isShared: true,
+    sharedFrontmatterInvocation: true,
     scope,
     dir,
     origin: { agent: "codex", scope, file: `${dir}/SKILL.md`, locator: { type: "markdownFile" } },
   });
 }
+
+function overview(data: Skill, readOnly = false) {
+  const policyPath = `${data.dir}/agents/openai.yaml`;
+  snapshotQuery.mockReturnValue({
+    data: { homes: { readOnly }, fileHashes: { [policyPath]: "policy-hash" }, dupGroups: [] },
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <FrontmatterEntityDetail entity={{ kind: "skill", data }} />
+      <DiffDialog />
+    </QueryClientProvider>,
+  );
+  return policyPath;
+}
+
+it("distinguishes disagreements from unreadable policies in the shared skill list", async () => {
+  view([
+    { ...sharedSkill("codex-only"), sharedFrontmatterInvocation: false },
+    { ...sharedSkill("frontmatter-only", "/work/repo"), allowImplicitInvocation: false },
+    { ...sharedSkill("bad-yaml"), allowImplicitInvocation: null },
+    { ...sharedSkill("bad-markdown"), sharedFrontmatterInvocation: null },
+    sharedSkill("both"),
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Agents Shared" }));
+  await choose("Implicit invocation", "mixed");
+  expect(screen.getByRole("status").textContent).toBe("2 skills match");
+  expect(screen.getByText("codex-only")).toBeTruthy();
+  expect(screen.getByText("frontmatter-only")).toBeTruthy();
+  expect(screen.getAllByText("Mixed", { selector: "button span" })).toHaveLength(2);
+  await choose("Implicit invocation", "unknown");
+  expect(screen.getByRole("status").textContent).toBe("2 skills match");
+  expect(screen.getByText("bad-yaml")).toBeTruthy();
+  expect(screen.getByText("bad-markdown")).toBeTruthy();
+  await choose("Implicit invocation", "allowed");
+  expect(screen.getByRole("status").textContent).toBe("1 skill matches");
+  expect(screen.getByText("both")).toBeTruthy();
+});
+
+it("previews each shared policy independently and leaves both switches untouched on cancel", async () => {
+  const entry = { ...sharedSkill("demo", "/work/repo"), sharedFrontmatterInvocation: false };
+  const policyPath = overview(entry);
+  expect(screen.queryByText("Disable model invocation")).toBeNull();
+  expect(screen.getByText("Mixed")).toBeTruthy();
+  for (const [name, target, allowed, path] of [
+    [/automatic invocation in Codex$/, "codex", false, policyPath],
+    [/Antigravity/, "frontmatter", true, entry.origin.file],
+  ] as const) {
+    const toggle = screen.getByRole("switch", { name });
+    expect(toggle.getAttribute("aria-checked")).toBe(String(!allowed));
+    invoke.mockResolvedValueOnce({
+      description: "Update invocation",
+      path,
+      warnings: [],
+      extraFiles: [],
+      newText: "text",
+      unifiedDiff: "+text",
+    });
+    fireEvent.click(toggle);
+    const dialog = await screen.findByRole("dialog");
+    expect(invoke).toHaveBeenLastCalledWith("preview_set_shared_skill_invocation", {
+      skillId: entry.id,
+      target,
+      allowed,
+      skillHash: entry.contentHash,
+      policyHash: "policy-hash",
+    });
+    expect(within(dialog).getByText(path)).toBeTruthy();
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })));
+    expect(toggle.getAttribute("aria-checked")).toBe(String(!allowed));
+  }
+  expect(invoke).toHaveBeenCalledTimes(2);
+});
+
+it("shows both shared policy diffs and sends a single reviewed plan on Apply", async () => {
+  const entry = sharedSkill("demo");
+  const policyPath = overview(entry);
+  const plan = {
+    description: "Block automatic invocation for both policies",
+    path: entry.origin.file,
+    warnings: [],
+    extraFiles: [],
+    newText: "disable-model-invocation: true",
+    unifiedDiff: "+disable-model-invocation: true",
+    paired: {
+      path: policyPath,
+      warnings: [],
+      extraFiles: [],
+      newText: "allow_implicit_invocation: false",
+      unifiedDiff: "+  allow_implicit_invocation: false",
+    },
+  };
+  invoke.mockResolvedValueOnce(plan).mockResolvedValueOnce({ path: plan.path });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Allow both" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Block both" }));
+  const dialog = within(await screen.findByRole("dialog", { name: plan.description }));
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("preview_set_shared_skill_invocation", {
+    skillId: entry.id,
+    target: "both",
+    allowed: false,
+    skillHash: entry.contentHash,
+    policyHash: "policy-hash",
+  });
+  expect(dialog.getByText(plan.path)).toBeTruthy();
+  expect(dialog.getByText(policyPath)).toBeTruthy();
+  expect(dialog.getByText(plan.unifiedDiff)).toBeTruthy();
+  expect(dialog.getByText(/allow_implicit_invocation: false/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenLastCalledWith("apply_write_plan", { plan });
+});
+
+it("keeps the readable setting editable when one policy is unknown", () => {
+  overview({ ...sharedSkill("demo"), sharedFrontmatterInvocation: null });
+  const panel = within(screen.getByRole("region", { name: "Automatic invocation" }));
+  expect(panel.getByText("Unknown")).toBeTruthy();
+  expect(panel.getByRole<HTMLButtonElement>("switch", { name: /Codex/ }).disabled).toBe(false);
+  expect(panel.queryByRole("switch", { name: /Antigravity/ })).toBeNull();
+  for (const action of panel.getAllByRole<HTMLButtonElement>("button")) expect(action.disabled).toBe(true);
+});
+
+it("protects unsaved SKILL.md fields until they are saved or reset", () => {
+  overview(sharedSkill("demo"));
+  const toggle = screen.getByRole<HTMLButtonElement>("switch", { name: /Antigravity/ });
+  const block = screen.getByRole<HTMLButtonElement>("button", { name: "Block both" });
+  fireEvent.change(screen.getAllByRole("textbox")[0]!, { target: { value: "renamed" } });
+  expect(toggle.disabled).toBe(true);
+  expect(block.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+  expect(toggle.disabled).toBe(false);
+  expect(block.disabled).toBe(false);
+});
+
+it("disables shared invocation edits in read-only homes", () => {
+  overview(sharedSkill("demo"), true);
+  const panel = within(screen.getByRole("region", { name: "Automatic invocation" }));
+  for (const role of ["switch", "button"]) {
+    for (const control of panel.getAllByRole<HTMLButtonElement>(role)) expect(control.disabled).toBe(true);
+  }
+});
 
 it("shows Agents Shared between All and Claude, with independent location filters and counts", async () => {
   view([sharedSkill("personal"), sharedSkill("local", "/work/repo")]);

@@ -301,8 +301,18 @@ export function entitySearchText(e: AnyEntity): string {
   return parts.join(" ").toLowerCase();
 }
 
+export function invocationStatus(skill: Skill): "allowed" | "blocked" | "mixed" | "unknown" {
+  const allowed = skill.allowImplicitInvocation;
+  if (allowed === null) return "unknown";
+  if (skill.isShared) {
+    if (skill.sharedFrontmatterInvocation === null) return "unknown";
+    if (skill.sharedFrontmatterInvocation !== allowed) return "mixed";
+  }
+  return allowed ? "allowed" : "blocked";
+}
+
 export interface SkillFilters {
-  invocation: "all" | "allowed" | "blocked" | "unknown";
+  invocation: "all" | ReturnType<typeof invocationStatus>;
   enabled: "all" | "enabled" | "disabled" | "notApplicable";
   builtIn: "all" | "yes" | "no";
   installerManaged: "all" | "yes" | "no";
@@ -320,10 +330,7 @@ export function hasSkillFilters(filters: SkillFilters): boolean {
 }
 
 function matchesSkillFilters(skill: Skill, filters: SkillFilters): boolean {
-  if (filters.invocation !== "all") {
-    const allowed = { allowed: true, blocked: false, unknown: null }[filters.invocation];
-    if (skill.allowImplicitInvocation !== allowed) return false;
-  }
+  if (filters.invocation !== "all" && invocationStatus(skill) !== filters.invocation) return false;
   if (filters.enabled !== "all") {
     const enabled = { enabled: true, disabled: false, notApplicable: null }[filters.enabled];
     if (skill.enabled.enabled !== enabled) return false;

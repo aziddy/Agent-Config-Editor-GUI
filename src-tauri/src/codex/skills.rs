@@ -236,6 +236,11 @@ pub(super) fn read_skill(
         dir: fsutil::display(dir),
         enabled,
         allow_implicit_invocation,
+        shared_frontmatter_invocation: if source != SkillSource::Codex {
+            out.frontmatter_invocation(&parsed, skill_md)
+        } else {
+            None
+        },
         frontmatter: parsed.frontmatter,
         content_hash: fsutil::sha256_hex(text.as_bytes()),
         dup_group: None,

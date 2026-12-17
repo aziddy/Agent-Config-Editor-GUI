@@ -42,6 +42,7 @@ function skill(
     dir: `${root}/.claude/skills/shared`,
     enabled: { enabled: null, editable: false, toggle: null, reason: null },
     allowImplicitInvocation: true,
+    sharedFrontmatterInvocation: null,
     frontmatter: { fields: {}, raw: "", present: true },
     isSystem: scope.type === "system",
     isShared: false,
@@ -267,6 +268,7 @@ describe("skill filters", () => {
     const managed = skill("managed", null, { type: "user" }, "codex");
     managed.data.lockManaged = true;
     managed.data.isShared = true;
+    managed.data.sharedFrontmatterInvocation = false;
     managed.data.allowImplicitInvocation = false;
     managed.data.enabled.enabled = true;
     managed.data.origin.file = "/profile/.agents/skills/managed/SKILL.md";
