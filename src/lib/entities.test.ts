@@ -17,7 +17,8 @@ import {
   type SkillFilters,
   scopeLabel,
 } from "./entities";
-import type { MemoryFile, Scope, Skill, Snapshot } from "./types";
+import { addMetadataFilter, collectSkillMetadata, type SkillMetadataFilter } from "./skillMetadata";
+import type { JsonValue, MemoryFile, Scope, Skill, Snapshot } from "./types";
 
 function skill(
   id: string,
@@ -354,6 +355,97 @@ describe("skill filters", () => {
     expect(filterEntities(entitiesOfKind(data, "skill"), options)).toEqual([]);
     expect(filterEntities(entitiesOfKind(data, "hook"), options)).toHaveLength(1);
     expect(countEntitiesByKind(data, options)).toMatchObject({ skill: 6, hook: 1 });
+  });
+});
+
+describe("skill metadata filters", () => {
+  function tagged(id: string, metadata: JsonValue, group: string | null = null) {
+    const entry = skill(id, group, "/work/repo");
+    entry.data.frontmatter.fields = { metadata };
+    return entry;
+  }
+
+  it("discovers arbitrary fields and distinct scalar values without exposing sensitive or nested values", () => {
+    const first = tagged("one", {
+      author: " Alex Zidros ",
+      flags: [0, false, " ", null, "CLI", { password: "hidden" }],
+      version: 10,
+      token: "hidden",
+      authorization: "hidden",
+      "author-key": "hidden",
+      config: { secret: "hidden" },
+    });
+    const second = tagged("two", { author: "alex zidros", flags: ["cli", true], version: 2 });
+    expect(collectSkillMetadata([first.data, second.data])).toEqual([
+      { key: "author", values: ["Alex Zidros"] },
+      { key: "config", values: [] },
+      { key: "flags", values: ["0", "CLI", "false", "true"] },
+      { key: "version", values: ["2", "10"] },
+    ]);
+  });
+
+  it("matches any included value per field, requires every field, and lets exclusions veto list matches", () => {
+    const entries = [
+      tagged("both", { author: "Alex", targets: ["CLI", "web"] }, "dup"),
+      tagged("cli", { author: " ALEX ", targets: [" cli "] }, "dup"),
+      tagged("other", { author: "Lee", targets: "cli" }),
+      tagged("substring", { author: "Alex Z", targets: "cli" }),
+      tagged("unrelated", { author: "Lee", targets: "mobile" }),
+      tagged("absent", { author: "Alex" }),
+    ];
+    const metadata: SkillMetadataFilter[] = [
+      { key: "author", mode: "include", value: "Alex" },
+      { key: "author", mode: "include", value: "Lee" },
+      { key: "targets", mode: "include", value: "CLI" },
+      { key: "targets", mode: "exclude", value: "web" },
+    ];
+    const result = filterEntities(entries, { ...base, skillFilters: { ...DEFAULT_SKILL_FILTERS, metadata } });
+    expect(result.map(({ entity, duplicateCount }) => [entity.data.id, duplicateCount])).toEqual([
+      ["cli", 0],
+      ["other", 0],
+    ]);
+  });
+
+  it("distinguishes missing keys from empty values and keeps untagged skills when excluding", () => {
+    const plain = skill("plain", null, "/work/repo");
+    plain.data.frontmatter.fields.author = "Alex";
+    const entries = [
+      plain,
+      tagged("null", { author: null }),
+      tagged("blank", { author: " " }),
+      tagged("alex", { author: "Alex" }),
+      tagged("bad", "not a mapping"),
+      tagged("array", ["author"]),
+    ];
+    const match = (filter: SkillMetadataFilter) =>
+      filterEntities(entries, {
+        ...base,
+        skillFilters: { ...DEFAULT_SKILL_FILTERS, metadata: [filter] },
+      }).map(({ entity }) => entity.data.id);
+    expect(match({ key: "author", mode: "has" })).toEqual(["null", "blank", "alex"]);
+    expect(match({ key: "author", mode: "missing" })).toEqual(["plain", "bad", "array"]);
+    expect(match({ key: "author", mode: "exclude", value: "Alex" })).toEqual([
+      "plain",
+      "null",
+      "blank",
+      "bad",
+      "array",
+    ]);
+    expect(match({ key: "constructor", mode: "has" })).toEqual([]);
+  });
+
+  it("avoids duplicates and switches conflicting conditions without clearing unrelated fields", () => {
+    const author = { key: "author", mode: "has" } as const;
+    const include = { key: "app", mode: "include", value: "cmux" } as const;
+    const exclude = { ...include, mode: "exclude" } as const;
+    const present = { key: "app", mode: "has" } as const;
+    const missing = { key: "app", mode: "missing" } as const;
+    const filters = [author, include];
+    expect(addMetadataFilter(filters, { ...include, value: "CMUX" })).toBe(filters);
+    expect(addMetadataFilter(filters, exclude)).toEqual([author, exclude]);
+    expect(addMetadataFilter([author, present, exclude], missing)).toEqual([author, missing]);
+    expect(addMetadataFilter([author, missing], include)).toEqual(filters);
+    expect(addMetadataFilter([author, present], exclude)).toEqual([author, present, exclude]);
   });
 });
 
