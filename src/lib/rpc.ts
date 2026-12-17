@@ -114,6 +114,16 @@ export type AceRpc = {
     args: { skillId: string; allowImplicitInvocation: boolean; baseHash: string | null };
     result: WritePlan;
   };
+  preview_set_shared_skill_invocation: {
+    args: {
+      skillId: string;
+      target: "codex" | "frontmatter" | "both";
+      allowed: boolean;
+      skillHash: string;
+      policyHash: string | null;
+    };
+    result: WritePlan;
+  };
   preview_save_frontmatter: {
     args: { path: string; changes: FrontmatterChange[]; body?: string | null; baseHash: string | null };
     result: WritePlan;

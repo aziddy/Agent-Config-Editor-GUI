@@ -62,6 +62,8 @@ export interface Skill {
   enabled: EnabledState;
   /** Configured invocation policy, if available. */
   allowImplicitInvocation: boolean | null;
+  /** SKILL.md policy for shared skills, null when unreadable or inapplicable. */
+  sharedFrontmatterInvocation: boolean | null;
   frontmatter: Frontmatter;
   isSystem: boolean;
   isShared: boolean;
@@ -385,6 +387,7 @@ export interface ExtraFile {
 }
 
 export interface WritePlan {
+  paired?: WritePlan;
   path: string;
   sourcePath?: string | null;
   sourceTarget?: string | null;

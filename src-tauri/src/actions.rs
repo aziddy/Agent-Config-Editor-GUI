@@ -807,6 +807,100 @@ pub fn plan_set_codex_skill_invocation(
     })
 }
 
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SharedInvocationTarget {
+    Codex,
+    Frontmatter,
+    Both,
+}
+
+/// Keep the two independent formats separate, even when the user sets both.
+/// RawText plans commit exactly the diffs the user saw, with no automatic rebase.
+pub fn plan_set_shared_skill_invocation(
+    homes: &Homes,
+    skill_id: &str,
+    target: SharedInvocationTarget,
+    allowed: bool,
+    skill_hash: String,
+    policy_hash: Option<String>,
+) -> AppResult<WritePlan> {
+    let markdown = path_from_id(skill_id, "skill")?;
+    let policy = codex_skill_policy_path(skill_id)?;
+    if !markdown
+        .parent()
+        .and_then(Path::parent)
+        .is_some_and(|p| p.ends_with(".agents/skills"))
+    {
+        return Err(AppError::invalid("expected a shared .agents/skills skill"));
+    }
+    let markdown_plan = || {
+        let text = crate::fsutil::read_text_with_meta(&markdown)?;
+        if text.hash != skill_hash {
+            return Err(AppError::external_change(&markdown));
+        }
+        let updated = writeplan::set_frontmatter_invocation(&text.text, allowed, &markdown)?;
+        plan_save_file_text(homes, &display(&markdown), updated, Some(text.hash))
+    };
+    let codex_plan = || {
+        let text = read_text_opt(&policy)?;
+        if text
+            .as_ref()
+            .map(|s| crate::fsutil::sha256_hex(s.as_bytes()))
+            != policy_hash
+        {
+            return Err(AppError::external_change(&policy));
+        }
+        let base = text.as_deref().unwrap_or_default();
+        let updated = if crate::codex::skill_policy::parse(base, &policy)? == allowed {
+            base.to_owned()
+        } else {
+            crate::codex::skill_policy::set_implicit_invocation(base, allowed, &policy)?
+        };
+        let mut plan = plan_save_file_text(homes, &display(&policy), updated, policy_hash.clone())?;
+        if plan.base_hash != policy_hash {
+            return Err(AppError::external_change(&policy));
+        }
+        if policy_hash.is_none() {
+            // A link in the parent path may change before the new YAML file is created.
+            let resolved = display(&crate::fsutil::resolve_write_path(&policy)?);
+            plan.source_path = Some(display(&policy));
+            plan.source_target = Some(resolved.clone());
+            plan.path = resolved;
+        }
+        Ok(plan)
+    };
+    let mut plan = match target {
+        SharedInvocationTarget::Codex => codex_plan()?,
+        SharedInvocationTarget::Frontmatter => markdown_plan()?,
+        SharedInvocationTarget::Both => {
+            let mut first = markdown_plan()?;
+            let mut second = codex_plan()?;
+            // The unchanged file is still checked at Apply, but never rewritten.
+            if first.unified_diff.is_empty() {
+                std::mem::swap(&mut first, &mut second);
+            }
+            first.paired = Some(Box::new(second));
+            first
+        }
+    };
+    // A missing YAML policy already allows invocation. Never create an empty
+    // policy or write a file just to restate its default.
+    if plan.unified_diff.is_empty() {
+        return Err(AppError::invalid(
+            "Automatic invocation already matches this setting",
+        ));
+    }
+    let verb = if allowed { "Allow" } else { "Block" };
+    let label = match target {
+        SharedInvocationTarget::Codex => "in Codex",
+        SharedInvocationTarget::Frontmatter => "in SKILL.md",
+        SharedInvocationTarget::Both => "for both policies",
+    };
+    plan.description = format!("{verb} automatic invocation {label}");
+    Ok(plan)
+}
+
 pub fn plan_save_frontmatter(
     homes: &Homes,
     path: &str,

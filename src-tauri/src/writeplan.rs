@@ -73,6 +73,7 @@ pub fn build(input: PlanInput<'_>) -> AppResult<WritePlan> {
         warnings.push("no changes".to_string());
     }
     Ok(WritePlan {
+        paired: None,
         path: display(path),
         source_path: None,
         source_target: None,
@@ -645,6 +646,62 @@ pub fn toml_automation_patch(doc: &mut DocumentMut, patch: &Value) -> AppResult<
 // Frontmatter: targeted key splicing
 // ---------------------------------------------------------------------------
 
+/// A policy switch edits just one scalar. Preserve the fences, comments, line endings
+/// and body byte for byte, and refuse layouts we cannot patch and verify.
+pub fn set_frontmatter_invocation(base: &str, allowed: bool, path: &Path) -> AppResult<String> {
+    const KEY: &str = "disable-model-invocation";
+    let parsed = frontmatter::parse(base);
+    let current = frontmatter::allows_invocation(&parsed).map_err(|e| AppError::parse(e, path))?;
+    if current == allowed {
+        return Ok(base.to_owned());
+    }
+    let unsupported = || {
+        AppError::parse(
+            "Cannot safely update disable-model-invocation. Edit SKILL.md in the Editor tab.",
+            path,
+        )
+    };
+    let newline =
+        if base.starts_with("---\r\n") || (!parsed.frontmatter.present && base.contains("\r\n")) {
+            "\r\n"
+        } else {
+            "\n"
+        };
+    let value = (!allowed).to_string();
+    let mut text = base.to_owned();
+    if !parsed.frontmatter.present {
+        text.insert_str(
+            0,
+            &format!("---{newline}{KEY}: {value}{newline}---{newline}"),
+        );
+    } else if !parsed.frontmatter.fields.contains_key(KEY) {
+        text.insert_str(3 + newline.len(), &format!("{KEY}: {value}{newline}"));
+    } else {
+        let mut offset = 3 + newline.len();
+        for line in parsed.frontmatter.raw.split_inclusive('\n') {
+            if let Some((key, rest)) = line.split_once(':') {
+                if key.trim_end().trim_matches(['\'', '"']) == KEY {
+                    let token = rest.split('#').next().unwrap_or_default().trim();
+                    let start = offset + key.len() + 1 + rest.len() - rest.trim_start().len();
+                    text.replace_range(start..start + token.len(), &value);
+                    break;
+                }
+            }
+            offset += line.len();
+        }
+    }
+    let checked = frontmatter::parse(&text);
+    let mut expected = parsed.frontmatter.fields;
+    expected.insert(KEY.to_owned(), Value::Bool(!allowed));
+    if checked.warning.is_some()
+        || checked.frontmatter.fields != expected
+        || checked.body != parsed.body
+    {
+        return Err(unsupported());
+    }
+    Ok(text)
+}
+
 fn yaml_scalar(s: &str) -> String {
     let needs_quotes = s.is_empty()
         || s != s.trim()
@@ -802,17 +859,22 @@ pub struct ApplyCtx<'a> {
     pub on_written: &'a dyn Fn(&Path),
 }
 
-pub fn apply(ctx: &ApplyCtx<'_>, plan: &WritePlan) -> AppResult<ApplyResult> {
-    let path = PathBuf::from(&plan.path);
-    ctx.homes.check_writable(&path)?;
+fn check_target(ctx: &ApplyCtx<'_>, plan: &WritePlan) -> AppResult<()> {
+    let path = Path::new(&plan.path);
+    ctx.homes.check_writable(path)?;
     match (&plan.source_path, &plan.source_target) {
         (Some(source), Some(target)) => {
             let source = Path::new(source);
             ctx.homes.check_writable(source)?;
-            let resolved =
-                fs::canonicalize(source).map_err(|_| AppError::external_change(source))?;
-            let current_target =
-                fs::canonicalize(&path).map_err(|_| AppError::external_change(&path))?;
+            let resolve = |p: &Path| {
+                if plan.base_hash.is_none() {
+                    fsutil::resolve_write_path(p)
+                } else {
+                    fs::canonicalize(p).map_err(|_| AppError::external_change(p))
+                }
+            };
+            let resolved = resolve(source)?;
+            let current_target = resolve(path)?;
             if resolved != Path::new(target)
                 || current_target != Path::new(target)
                 || path != Path::new(target)
@@ -823,7 +885,67 @@ pub fn apply(ctx: &ApplyCtx<'_>, plan: &WritePlan) -> AppResult<ApplyResult> {
         (None, None) => {}
         _ => return Err(AppError::invalid("incomplete file target guard")),
     }
-    guard_protected(ctx.homes, &path, &plan.mutation)?;
+    guard_protected(ctx.homes, path, &plan.mutation)
+}
+
+pub fn apply(ctx: &ApplyCtx<'_>, plan: &WritePlan) -> AppResult<ApplyResult> {
+    let Some(second) = &plan.paired else {
+        return apply_one(ctx, plan);
+    };
+    if second.paired.is_some() || plan.path == second.path {
+        return Err(AppError::invalid("expected two distinct skill files"));
+    }
+    // Check both targets before modifying either. apply_one checks again immediately
+    // before each write, so a late conflict on the second still triggers rollback.
+    let preflight = |edit: &WritePlan| -> AppResult<bool> {
+        if edit.mutation != Mutation::RawText
+            || edit.new_text.is_none()
+            || !edit.extra_files.is_empty()
+        {
+            return Err(AppError::invalid(
+                "paired edits must be exact file previews",
+            ));
+        }
+        check_target(ctx, edit)?;
+        let path = Path::new(&edit.path);
+        let current = read_text_opt(path)?;
+        if current.as_deref().map(|s| sha256_hex(s.as_bytes())) != edit.base_hash {
+            return Err(AppError::external_change(path));
+        }
+        Ok(edit.new_text.as_deref() != Some(current.as_deref().unwrap_or_default()))
+    };
+    let first_changed = preflight(plan)?;
+    let second_changed = preflight(second)?;
+    if !first_changed {
+        return Err(AppError::invalid(
+            "expected a change to the first skill file",
+        ));
+    }
+    if !second_changed {
+        return apply_one(ctx, plan);
+    }
+    // When both files change the existing SKILL.md is always first.
+    let path = Path::new(&plan.path);
+    let original = fsutil::read_text_with_meta(path)?;
+    let result = apply_one(ctx, plan)?;
+    if let Err(error) = apply_one(ctx, second) {
+        if check_target(ctx, plan).is_err()
+            || fsutil::file_hash(path) != result.new_hash
+            || atomic_write(path, &original.text, Some(original.mode)).is_err()
+        {
+            return Err(AppError::conflict(format!(
+                "Could not update the second policy or safely restore {}. Review both files and the backup. {error}", plan.path
+            )));
+        }
+        (ctx.on_written)(path);
+        return Err(error);
+    }
+    Ok(result)
+}
+
+fn apply_one(ctx: &ApplyCtx<'_>, plan: &WritePlan) -> AppResult<ApplyResult> {
+    check_target(ctx, plan)?;
+    let path = PathBuf::from(&plan.path);
 
     let current = read_text_opt(&path)?;
     let current_hash = current.as_deref().map(|t| sha256_hex(t.as_bytes()));

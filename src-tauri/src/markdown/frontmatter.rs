@@ -139,6 +139,26 @@ pub fn field_bool(fm: &Frontmatter, key: &str) -> bool {
     }
 }
 
+/// Whether SKILL.md allows automatic invocation. An absent key allows invocation.
+pub fn allows_invocation(parsed: &ParsedMarkdown) -> Result<bool, &'static str> {
+    // read_markdown may recover fields from lenient Claude frontmatter. Only an
+    // unrecoverable block is unknown; its warning has already been recorded.
+    if parsed.warning.is_some() && parsed.frontmatter.fields.is_empty() {
+        return Err("cannot read skill frontmatter");
+    }
+    let invalid = "disable-model-invocation must be a boolean";
+    match parsed.frontmatter.fields.get("disable-model-invocation") {
+        None => Ok(true),
+        Some(Value::Bool(disabled)) => Ok(!disabled),
+        Some(Value::String(value)) => match value.trim().to_ascii_lowercase().as_str() {
+            "true" | "yes" => Ok(false),
+            "false" | "no" => Ok(true),
+            _ => Err(invalid),
+        },
+        _ => Err(invalid),
+    }
+}
+
 /// First `max_chars` of the body with whitespace collapsed, for list previews.
 pub fn preview(body: &str, max_chars: usize) -> String {
     let collapsed: String = body.split_whitespace().collect::<Vec<_>>().join(" ");

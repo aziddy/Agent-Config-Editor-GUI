@@ -105,6 +105,7 @@ fn parse_skills(output: &[u8]) -> Vec<Skill> {
                 dir: String::new(),
                 enabled: EnabledState::read_only("Bundled with Claude Code"),
                 allow_implicit_invocation: None,
+                shared_frontmatter_invocation: None,
                 frontmatter: Frontmatter::default(),
                 is_system: true,
                 is_shared: false,

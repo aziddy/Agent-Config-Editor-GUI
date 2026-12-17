@@ -1,6 +1,7 @@
 //! Assembles the [`Snapshot`] from every reader.
 
 use crate::fsutil::{self, Homes};
+use crate::markdown::frontmatter::{self, ParsedMarkdown};
 use crate::model::{
     Agent, AppSettings, Automation, DuplicateGroup, EntityKind, HookEvent, McpServer, MemoryFile,
     Plugin, ProjectRef, Skill, SlashCommand, Snapshot, SubAgent, Warning,
@@ -33,6 +34,19 @@ pub struct ScanOut {
 }
 
 impl ScanOut {
+    pub fn frontmatter_invocation(&mut self, parsed: &ParsedMarkdown, path: &Path) -> Option<bool> {
+        match frontmatter::allows_invocation(parsed) {
+            Ok(allowed) => Some(allowed),
+            Err(message) => {
+                // The reader already warned for an unrecoverable frontmatter block.
+                if parsed.warning.is_none() || !parsed.frontmatter.fields.is_empty() {
+                    self.warn(Some(path), message);
+                }
+                None
+            }
+        }
+    }
+
     pub fn warn(&mut self, file: Option<&Path>, message: impl Into<String>) {
         self.warnings.push(Warning {
             file: file.map(fsutil::display),

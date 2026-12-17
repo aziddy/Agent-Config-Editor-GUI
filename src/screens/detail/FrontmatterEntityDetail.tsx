@@ -5,6 +5,7 @@ import { PluginScopeGate } from "@/components/PluginScopeGate";
 import { Badge } from "@/components/ui/badge";
 import { CodexSkillInvocationField } from "@/forms/CodexSkillInvocationField";
 import { FrontmatterForm } from "@/forms/FrontmatterForm";
+import { SharedSkillInvocation } from "@/forms/SharedSkillInvocation";
 import { FIELD_SPECS, type FrontmatterKind } from "@/lib/frontmatter";
 import { useRequestPlan } from "@/lib/mutations";
 import { useSnapshot } from "@/lib/queries";
@@ -24,6 +25,7 @@ export function FrontmatterEntityDetail({ entity }: { entity: Entity }) {
   const pluginScoped = data.scope.type === "plugin";
   const isMarkdown = data.origin.locator.type === "markdownFile";
   const kind: FrontmatterKind = entity.kind;
+  const shared = entity.kind === "skill" && entity.data.isShared ? entity.data : null;
   const baseHash = snapshot.data?.fileHashes[data.origin.file] ?? null;
   const dupGroup = snapshot.data?.dupGroups.find((g) => g.key === data.dupGroup);
 
@@ -104,10 +106,13 @@ export function FrontmatterEntityDetail({ entity }: { entity: Entity }) {
           frontmatter={data.frontmatter}
           specs={FIELD_SPECS[kind]}
           disabled={pluginScoped && !unlocked}
+          beforeFields={
+            shared ? (dirty) => <SharedSkillInvocation skill={shared} dirty={dirty} /> : undefined
+          }
           fieldOverrides={
             entity.kind === "skill" && data.agent === "codex"
               ? {
-                  "disable-model-invocation": (
+                  "disable-model-invocation": shared ? null : (
                     <CodexSkillInvocationField skill={entity.data} disabled={pluginScoped && !unlocked} />
                   ),
                 }

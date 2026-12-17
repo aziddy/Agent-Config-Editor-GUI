@@ -11,6 +11,7 @@ export function DiffDialog() {
   const finish = usePlanStore((s) => s.finish);
   const apply = useApplyPlan();
   const noChange = plan?.warnings.includes("no changes") ?? false;
+  const paired = plan?.paired?.unifiedDiff ? plan.paired : null;
 
   return (
     <Dialog
@@ -19,7 +20,7 @@ export function DiffDialog() {
         if (!open && !apply.isPending) finish(null);
       }}
       title={plan?.description ?? ""}
-      description={plan ? plan.path : undefined}
+      description={paired ? "Review both files before applying." : plan?.path}
       className="max-w-3xl"
     >
       {plan && (
@@ -43,6 +44,15 @@ export function DiffDialog() {
             <p className="text-sm">
               This will delete <span className="font-mono">{plan.path}</span>. A backup is kept first.
             </p>
+          ) : paired ? (
+            <div className="min-h-0 space-y-4 overflow-y-auto">
+              {[plan, paired].map((edit) => (
+                <section key={edit.path} className="space-y-1">
+                  <h3 className="break-all font-mono text-xs font-medium">{edit.path}</h3>
+                  <DiffView diff={edit.unifiedDiff} />
+                </section>
+              ))}
+            </div>
           ) : (
             <DiffView diff={plan.unifiedDiff} className="min-h-0 flex-1" />
           )}

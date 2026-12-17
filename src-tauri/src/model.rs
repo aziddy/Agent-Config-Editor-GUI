@@ -179,6 +179,8 @@ pub struct Skill {
     pub enabled: EnabledState,
     /// Configured invocation policy, if available.
     pub allow_implicit_invocation: Option<bool>,
+    /// Independent SKILL.md policy on shared skills. None if unreadable or inapplicable.
+    pub shared_frontmatter_invocation: Option<bool>,
     pub frontmatter: Frontmatter,
     pub is_system: bool,
     /// Discovered in the user or a project's `.agents/skills` directory.
@@ -652,6 +654,9 @@ pub struct ExtraFile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WritePlan {
+    /// Second reviewed edit for a shared skill. Both previews are checked before writing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paired: Option<Box<WritePlan>>,
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_path: Option<String>,

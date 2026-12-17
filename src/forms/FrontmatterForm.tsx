@@ -14,11 +14,20 @@ interface Props {
   frontmatter: Frontmatter;
   specs: FieldSpec[];
   disabled?: boolean;
+  beforeFields?: (dirty: boolean) => ReactNode;
   fieldOverrides?: Record<string, ReactNode>;
   onSave: (changes: FrontmatterChange[]) => Promise<unknown>;
 }
 
-export function FrontmatterForm({ agent, frontmatter, specs, disabled, fieldOverrides, onSave }: Props) {
+export function FrontmatterForm({
+  agent,
+  frontmatter,
+  specs,
+  disabled,
+  beforeFields,
+  fieldOverrides,
+  onSave,
+}: Props) {
   const [draft, setDraft] = useState<Draft>(() => initialDraft(frontmatter, specs));
   const [saving, setSaving] = useState(false);
   // Reset when the underlying file changes.
@@ -30,6 +39,7 @@ export function FrontmatterForm({ agent, frontmatter, specs, disabled, fieldOver
 
   return (
     <div className="space-y-3">
+      {beforeFields?.(changes.length > 0 || saving)}
       {specs.map((spec) => {
         if (fieldOverrides && spec.key in fieldOverrides) {
           return <Fragment key={spec.key}>{fieldOverrides[spec.key]}</Fragment>;
