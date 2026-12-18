@@ -88,6 +88,65 @@
   background: hsl(var(--accent) / 0.55);
 }
 
+/* Load map: the lines of a file that a card is about, and folded lines around them. */
+.code-editor .cm-load-focus-sent {
+  background: hsl(142 60% 45% / 0.1);
+  box-shadow: inset 3px 0 0 hsl(142 60% 45% / 0.75);
+}
+.code-editor .cm-load-focus-dropped {
+  background: hsl(38 92% 50% / 0.1);
+  box-shadow: inset 3px 0 0 hsl(38 92% 50% / 0.75);
+}
+.code-editor .cm-load-fold {
+  margin: 1px 0;
+  border: 1px dashed hsl(var(--border));
+  border-radius: 4px;
+  padding: 0 8px;
+  background: hsl(var(--muted) / 0.5);
+  color: hsl(var(--muted-foreground));
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 11px;
+  cursor: pointer;
+}
+.code-editor .cm-load-fold:hover,
+.code-editor .cm-load-fold:focus-visible {
+  color: hsl(var(--foreground));
+  outline: none;
+  border-color: hsl(var(--ring));
+}
+
+/* Compare: both columns scroll together inside the merge view. */
+.merge-editor .cm-mergeView {
+  height: 100%;
+}
+.merge-editor .cm-take-gutter {
+  background: transparent;
+  border: 0;
+}
+.merge-editor .cm-take {
+  display: flex;
+  height: 18px;
+  width: 22px;
+  align-items: center;
+  justify-content: center;
+  margin: 0 2px;
+  border-radius: 4px;
+  background: hsl(142 60% 45% / 0.18);
+  color: hsl(142 70% 30%);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dark .merge-editor .cm-take {
+  color: hsl(142 70% 70%);
+}
+.merge-editor .cm-take:hover,
+.merge-editor .cm-take:focus-visible {
+  background: hsl(142 60% 45% / 0.35);
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -1px;
+}
+
 .diff-line-add {
   background: hsl(142 60% 45% / 0.18);
 }

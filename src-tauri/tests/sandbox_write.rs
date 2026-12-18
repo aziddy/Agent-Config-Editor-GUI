@@ -1,5 +1,6 @@
 //! End-to-end write checks against a sandbox home (`ACE_HOME`). Ignored by default:
-//! `ACE_HOME=$PWD/../.sandbox-home cargo test --test sandbox_write -- --ignored --nocapture`.
+//! `ACE_HOME=$PWD/../.sandbox-home cargo test --test sandbox_write -- --ignored --nocapture --test-threads=1`.
+//! One thread, because several tests write the same sandbox files.
 //! Refuses to run unless the resolved home is a sandbox.
 
 use agent_config_editor_lib::actions::{self, McpTarget};
@@ -229,4 +230,46 @@ fn claude_project_toggle_round_trips() {
             diff.lines().take(30).collect::<Vec<_>>().join("\n")
         );
     }
+}
+
+#[test]
+#[ignore]
+fn codex_toml_text_save_round_trips_and_noop_is_byte_identical() {
+    let homes = Homes::detect().unwrap();
+    assert!(homes.sandbox, "refusing to run outside ACE_HOME sandbox");
+    let config = homes.codex_home.join("config.toml");
+    let path = fsutil::display(&config);
+    let original = fs::read(&config).unwrap();
+    let key = "developer_instructions";
+    let read = actions::read_toml_text(&path, key).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let backups = BackupStore::new(tmp.path().to_path_buf(), 5);
+
+    // Saving the value it already has changes nothing.
+    let current = read.value.clone().unwrap_or_default();
+    if read.value.is_some() {
+        let plan =
+            actions::plan_set_toml_text(&homes, &path, key, current.clone(), read.hash.clone())
+                .unwrap();
+        apply(&homes, &backups, &plan);
+        assert_eq!(fs::read(&config).unwrap(), original);
+        assert_eq!(fsutil::mode_of(&fs::metadata(&config).unwrap()), 0o600);
+    }
+
+    // A real edit reads back as written and keeps the mode; then restore the original bytes.
+    let edited = format!("{current}Sandbox line with \"quotes\" and \\ backslash.\n");
+    let hash = actions::read_toml_text(&path, key).unwrap().hash;
+    let plan = actions::plan_set_toml_text(&homes, &path, key, edited.clone(), hash).unwrap();
+    apply(&homes, &backups, &plan);
+    let after = actions::read_toml_text(&path, key).unwrap();
+    assert_eq!(after.value.as_deref(), Some(edited.as_str()));
+    assert_eq!(fsutil::mode_of(&fs::metadata(&config).unwrap()), 0o600);
+    // And saving that value again is a no-op, even when the original file didn't set the key.
+    let written = fs::read(&config).unwrap();
+    let plan = actions::plan_set_toml_text(&homes, &path, key, edited, after.hash).unwrap();
+    apply(&homes, &backups, &plan);
+    assert_eq!(fs::read(&config).unwrap(), written);
+    fs::write(&config, &original).unwrap();
+    assert_eq!(fs::read(&config).unwrap(), original);
+    println!("developer_instructions: no-op save byte-identical, edit round-trips, mode 600");
 }

@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
 import {
+  clampDockWidth,
+  comparison,
+  dockFitsBeside,
+  dockMaxWidth,
   groupedRows,
   isLive,
   itemsOf,
@@ -122,4 +126,46 @@ it("keeps duplicate folder names distinguishable even when a path search leaves 
   ];
   expect(searchFolders(options, "api").map((row) => row.parent)).toEqual(["/work", "/other"]);
   expect(searchFolders(options, "/other")).toEqual([{ ...options[1], parent: "/other" }]);
+});
+
+it("pairs the sent text with the values it beats", () => {
+  const map = harborMap();
+  const di = map.bands[0]?.groups[0];
+  if (!di) throw new Error("fixture");
+  expect(comparison(di)).toBeNull();
+  const user = di.sources[1];
+  if (!user) throw new Error("fixture");
+  const withUser = {
+    ...di,
+    sources: [
+      di.sources[0],
+      {
+        ...user,
+        path: "/home/.codex/config.toml",
+        detail: [
+          {
+            type: "text" as const,
+            label: "developer_instructions",
+            key: "developer_instructions",
+            text: "Be brief.",
+            truncated: false,
+          },
+        ],
+      },
+    ].filter((source) => source !== undefined),
+  };
+  const pair = comparison(withUser);
+  expect(pair?.sent.source.id).toBe("di.layer.0");
+  expect(pair?.others.map((other) => other.source.id)).toEqual(["di.user"]);
+  expect(pair?.sent.path).toBe("/work/harbor/.codex/config.toml");
+});
+
+it("keeps the dock between its minimum and what leaves the flow room", () => {
+  expect(dockMaxWidth(2000)).toBe(1200);
+  expect(dockMaxWidth(1000)).toBe(572);
+  expect(clampDockWidth(100, 2000)).toBe(360);
+  expect(clampDockWidth(5000, 1000)).toBe(572);
+  expect(clampDockWidth(480)).toBe(480);
+  expect(dockFitsBeside(800)).toBe(true);
+  expect(dockFitsBeside(780)).toBe(false);
 });

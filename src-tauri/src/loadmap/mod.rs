@@ -382,10 +382,12 @@ pub(crate) fn keys_detail(label: impl Into<String>, map: &Map<String, Value>) ->
     }
 }
 
-pub(crate) fn text_detail(label: impl Into<String>, text: &str) -> LoadDetail {
+/// The value of config key `key`, shortened past `MAX_TEXT_CHARS`.
+pub(crate) fn text_detail(label: impl Into<String>, key: &str, text: &str) -> LoadDetail {
     let truncated = text.chars().count() > MAX_TEXT_CHARS;
     LoadDetail::Text {
         label: label.into(),
+        key: Some(key.to_string()),
         text: if truncated {
             text.chars().take(MAX_TEXT_CHARS).collect()
         } else {

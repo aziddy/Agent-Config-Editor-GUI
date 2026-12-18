@@ -9,7 +9,7 @@ use crate::model::{
     Agent, AppSettings, ApplyResult, AutomationRunActivity, AutomationRunConversation,
     AutomationRunPage, BackupInfo, CodexMcpRuntime, CodexSettingChange, CodexSettings,
     CodexSkillInvocation, DirEntryInfo, FileText, FrontmatterChange, LoadMap, Scope, Snapshot,
-    WritePlan,
+    TomlText, WritePlan,
 };
 use crate::writeplan::{self, ApplyCtx};
 use crate::{claude, codex, loadmap, scan, settings, AppState};
@@ -146,6 +146,22 @@ pub fn preview_save_file_text(
     base_hash: Option<String>,
 ) -> AppResult<WritePlan> {
     actions::plan_save_file_text(&state.homes, &path, text, base_hash)
+}
+
+#[tauri::command]
+pub fn get_toml_text(path: String, key: String) -> AppResult<TomlText> {
+    actions::read_toml_text(&path, &key)
+}
+
+#[tauri::command]
+pub fn preview_set_toml_text(
+    state: State<'_, AppState>,
+    path: String,
+    key: String,
+    value: String,
+    base_hash: String,
+) -> AppResult<WritePlan> {
+    actions::plan_set_toml_text(&state.homes, &path, &key, value, base_hash)
 }
 
 #[tauri::command]

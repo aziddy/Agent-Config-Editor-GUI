@@ -17,6 +17,7 @@ import type {
   LoadMap,
   Scope,
   Snapshot,
+  TomlText,
   WritePlan,
 } from "./types";
 
@@ -98,6 +99,11 @@ export type AceRpc = {
 
   preview_save_file_text: {
     args: { path: string; text: string; baseHash: string | null };
+    result: WritePlan;
+  };
+  get_toml_text: { args: { path: string; key: string }; result: TomlText };
+  preview_set_toml_text: {
+    args: { path: string; key: string; value: string; baseHash: string };
     result: WritePlan;
   };
   preview_upsert_mcp_server: { args: { target: McpTarget; input: McpServerInput }; result: WritePlan };

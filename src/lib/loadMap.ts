@@ -279,3 +279,62 @@ export function searchFolders(options: LoadStartDir[], search: string) {
       parent: rank === 3 || (counts.get(name) ?? 0) > 1 ? dirname(option.path) : null,
     }));
 }
+
+/** A card whose detail is the text of one config key, with the file it is in. */
+export interface KeyText {
+  source: LoadSource;
+  key: string;
+  path: string;
+  text: string;
+  truncated: boolean;
+}
+
+export function keyTextOf(source: LoadSource): KeyText | null {
+  if (!source.path) return null;
+  for (const detail of source.detail) {
+    if (detail.type === "text" && detail.key) {
+      return {
+        source,
+        key: detail.key,
+        path: source.path,
+        text: detail.text,
+        truncated: detail.truncated,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * The value that is sent and the values it beats, for a slot where one text wins whole, such as
+ * Codex's developer_instructions. `null` when there is nothing to put side by side.
+ */
+export function comparison(group: LoadGroup): { sent: KeyText; others: KeyText[] } | null {
+  const texts = group.sources.map(keyTextOf).filter((text) => text !== null);
+  const sent = texts.find((text) => text.source.kind === "sent");
+  if (!sent) return null;
+  const others = texts.filter((text) => text.source.kind !== "sent" && text.key === sent.key);
+  return others.length > 0 ? { sent, others } : null;
+}
+
+export const DOCK_MIN_WIDTH = 360;
+export const DOCK_DEFAULT_WIDTH = 480;
+export const DOCK_FOLDED_WIDTH = 40;
+/** Narrowest the flow may get while the dock sits beside it. */
+export const FLOW_MIN_WIDTH = 420;
+export const DOCK_RAIL_WIDTH = 8;
+
+/** Up to 60% of the row, and never so wide that the flow drops below its minimum. */
+export function dockMaxWidth(rowWidth?: number): number {
+  if (rowWidth === undefined) return 900;
+  return Math.min(Math.floor(rowWidth * 0.6), rowWidth - FLOW_MIN_WIDTH - DOCK_RAIL_WIDTH);
+}
+
+export function clampDockWidth(width: number, rowWidth?: number): number {
+  return Math.max(DOCK_MIN_WIDTH, Math.min(width, dockMaxWidth(rowWidth)));
+}
+
+/** Below this the dock goes under the flow instead of beside it. */
+export function dockFitsBeside(rowWidth: number): boolean {
+  return dockMaxWidth(rowWidth) >= DOCK_MIN_WIDTH;
+}

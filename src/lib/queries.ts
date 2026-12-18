@@ -6,6 +6,8 @@ export const queryKeys = {
   snapshot: ["snapshot"] as const,
   settings: ["settings"] as const,
   file: (path: string) => ["file", path] as const,
+  /** Under `file(path)`, so refreshing the file refreshes the value too. */
+  tomlText: (path: string, key: string) => ["file", path, "toml", key] as const,
   codexSettings: (path: string) => ["file", path, "codexSettings"] as const,
   dir: (path: string) => ["dir", path] as const,
   backups: (path: string) => ["backups", path] as const,
@@ -44,6 +46,14 @@ export function useFileText(path: string | null) {
   return useQuery({
     queryKey: queryKeys.file(path ?? ""),
     queryFn: () => rpc("get_file_text", { path: path ?? "" }),
+    enabled: path !== null,
+  });
+}
+
+export function useTomlText(path: string | null, key: string) {
+  return useQuery({
+    queryKey: queryKeys.tomlText(path ?? "", key),
+    queryFn: () => rpc("get_toml_text", { path: path ?? "", key }),
     enabled: path !== null,
   });
 }

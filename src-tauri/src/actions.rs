@@ -1,16 +1,17 @@
 //! Maps UI-level requests (toggle this, upsert that) onto [`WritePlan`]s.
 
 use crate::error::{AppError, AppResult};
-use crate::fsutil::{display, read_text_opt, Homes};
+use crate::fsutil::{self, display, read_text_opt, Homes};
 use crate::markdown::frontmatter;
 use crate::model::{
     Agent, CodexSettingChange, CodexSkillInvocation, ExtraFile, FrontmatterChange, Mutation, Scope,
-    WritePlan,
+    TomlText, WritePlan,
 };
 use crate::writeplan::{self, build, json_array_add, json_array_remove, pointer, PlanInput};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+use toml_edit::DocumentMut;
 
 // ---------------------------------------------------------------------------
 // Inputs (mirrored in src/lib/rpc.ts)
@@ -301,6 +302,35 @@ pub fn plan_save_codex_settings(
     Ok(plan)
 }
 
+/// Where a write to `p` lands. Editing a linked file must update its target, not atomically
+/// replace the link.
+fn write_target(p: &Path) -> AppResult<Option<PathBuf>> {
+    match std::fs::symlink_metadata(p) {
+        Ok(_) => Ok(Some(
+            std::fs::canonicalize(p).map_err(|e| AppError::io(e, p))?,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AppError::io(e, p)),
+    }
+}
+
+/// Keep the source as a guard so retargeting the link invalidates the preview.
+fn note_write_target(plan: &mut WritePlan, p: &Path, target: Option<PathBuf>) -> AppResult<()> {
+    if let Some(target) = target {
+        plan.source_path = Some(if p.is_absolute() {
+            display(p)
+        } else {
+            display(
+                &std::env::current_dir()
+                    .map_err(|e| AppError::io(e, p))?
+                    .join(p),
+            )
+        });
+        plan.source_target = Some(display(&target));
+    }
+    Ok(())
+}
+
 pub fn plan_save_file_text(
     homes: &Homes,
     path: &str,
@@ -309,13 +339,7 @@ pub fn plan_save_file_text(
 ) -> AppResult<WritePlan> {
     let p = PathBuf::from(path);
     homes.check_writable(&p)?;
-    // Editing a linked instruction must update its target, not atomically replace the link.
-    // Keep the source as a guard so retargeting the link invalidates the preview.
-    let target = match std::fs::symlink_metadata(&p) {
-        Ok(_) => Some(std::fs::canonicalize(&p).map_err(|e| AppError::io(e, &p))?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(AppError::io(e, &p)),
-    };
+    let target = write_target(&p)?;
     let mut plan = build(PlanInput {
         homes,
         path: target.as_deref().unwrap_or(&p),
@@ -329,18 +353,65 @@ pub fn plan_save_file_text(
         mode: None,
         extra_files: vec![],
     })?;
-    if let Some(target) = target {
-        plan.source_path = Some(if p.is_absolute() {
-            display(&p)
-        } else {
-            display(
-                &std::env::current_dir()
-                    .map_err(|e| AppError::io(e, &p))?
-                    .join(&p),
-            )
-        });
-        plan.source_target = Some(display(&target));
+    note_write_target(&mut plan, &p, target)?;
+    Ok(plan)
+}
+
+/// The text at top-level `key` of a TOML file, with the hash of the same read.
+pub fn read_toml_text(path: &str, key: &str) -> AppResult<TomlText> {
+    let p = PathBuf::from(path);
+    let meta = fsutil::read_text_with_meta(&p)?;
+    let doc: DocumentMut = meta
+        .text
+        .parse()
+        .map_err(|_| AppError::parse("file is not valid TOML", &p))?;
+    let value = match doc.get(key) {
+        None => None,
+        Some(item) => Some(
+            item.as_str()
+                .ok_or_else(|| AppError::invalid(format!("{key} is not a text value")))?
+                .to_string(),
+        ),
+    };
+    Ok(TomlText {
+        path: display(&p),
+        key: key.to_string(),
+        value,
+        hash: meta.hash,
+    })
+}
+
+/// Set top-level `key` of a TOML file to `value`, leaving the rest of the file as it is.
+pub fn plan_set_toml_text(
+    homes: &Homes,
+    path: &str,
+    key: &str,
+    value: String,
+    base_hash: String,
+) -> AppResult<WritePlan> {
+    if key.is_empty() {
+        return Err(AppError::invalid("key must not be empty"));
     }
+    let p = PathBuf::from(path);
+    homes.check_writable(&p)?;
+    let target = write_target(&p)?;
+    let mut plan = build(PlanInput {
+        homes,
+        path: target.as_deref().unwrap_or(&p),
+        mutation: Mutation::TomlText {
+            key: key.to_string(),
+            value,
+        },
+        description: format!(
+            "Set {key} in {}",
+            p.file_name().and_then(|n| n.to_str()).unwrap_or(path)
+        ),
+        base_hash: Some(base_hash),
+        text: None,
+        mode: None,
+        extra_files: vec![],
+    })?;
+    note_write_target(&mut plan, &p, target)?;
     Ok(plan)
 }
 
@@ -1245,6 +1316,51 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
     use std::fs;
+
+    #[test]
+    fn toml_text_reads_and_sets_one_key_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let homes = Homes::for_test(dir.path());
+        let path = dir.path().join("config.toml");
+        let base = "# mine\nmodel = \"gpt-6\"\ndeveloper_instructions = \"\"\"\nShip small.\nTest first.\n\"\"\" # keep\n\n[features]\nhooks = true\n";
+        fs::write(&path, base).unwrap();
+        let file = display(&path);
+
+        let read = read_toml_text(&file, "developer_instructions").unwrap();
+        assert_eq!(read.value.as_deref(), Some("Ship small.\nTest first.\n"));
+        assert_eq!(read_toml_text(&file, "missing").unwrap().value, None);
+        assert!(read_toml_text(&file, "features").is_err());
+
+        let plan = plan_set_toml_text(
+            &homes,
+            &file,
+            "developer_instructions",
+            "Ship small.\nTest first.\nWrite docs.\n".into(),
+            read.hash.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.description,
+            "Set developer_instructions in config.toml"
+        );
+        assert_eq!(
+            plan.new_text.as_deref().unwrap(),
+            "# mine\nmodel = \"gpt-6\"\ndeveloper_instructions = \"\"\"\nShip small.\nTest first.\nWrite docs.\n\"\"\" # keep\n\n[features]\nhooks = true\n"
+        );
+
+        // A stale read, a table and a broken file are refused.
+        assert!(plan_set_toml_text(
+            &homes,
+            &file,
+            "developer_instructions",
+            "x".into(),
+            "stale".into()
+        )
+        .is_err());
+        assert!(plan_set_toml_text(&homes, &file, "features", "x".into(), read.hash).is_err());
+        fs::write(&path, "a = \"\"\"\nopen").unwrap();
+        assert!(read_toml_text(&file, "a").is_err());
+    }
 
     #[test]
     fn slugify_matches_codex_style_ids() {

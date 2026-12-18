@@ -99,6 +99,8 @@ pub fn run() {
             commands::open_url,
             commands::open_in_editor,
             commands::preview_save_file_text,
+            commands::get_toml_text,
+            commands::preview_set_toml_text,
             commands::preview_upsert_mcp_server,
             commands::preview_delete_mcp_server,
             commands::preview_set_mcp_enabled,

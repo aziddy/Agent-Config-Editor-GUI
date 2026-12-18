@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { TopBar } from "@/components/TopBar";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,10 @@ import { basename } from "@/lib/entities";
 import { describeError } from "@/lib/errors";
 import {
   AGENT_NAME,
+  clampDockWidth,
+  comparison,
+  dockFitsBeside,
+  dockMaxWidth,
   type InventoryFilter,
   isLive,
   owningRoot,
@@ -18,6 +22,8 @@ import { useLoadMap, useSnapshot } from "@/lib/queries";
 import type { Agent, EntityKind, LoadItem, LoadMap, LoadScope } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/state/uiStore";
+import { CompareDialog } from "./loadmap/CompareDialog";
+import { Dock } from "./loadmap/Dock";
 import { Flow } from "./loadmap/Flow";
 import { Inventory } from "./loadmap/Inventory";
 import { CheckToggle, Pill, ScopeSwatch } from "./loadmap/parts";
@@ -51,9 +57,40 @@ function MapBody({ map, stale }: { map: LoadMap; stale: boolean }) {
   const [filter, setFilter] = useState<InventoryFilter>({ scope: "all", showDims: true });
   const [category, setCategory] = useState<EntityKind | null>(null);
   const [itemId, setItemId] = useState<string | null>(null);
+  const [compare, setCompare] = useState<{ groupId: string; leftId: string } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const row = useRef<HTMLDivElement>(null);
   const inventory = useRef<HTMLElement>(null);
+  const dockId = useId();
+  const storedWidth = useUiStore((s) => s.loadMapDockWidth);
+  const setDockWidth = useUiStore((s) => s.setLoadMapDockWidth);
+  const storedFolded = useUiStore((s) => s.loadMapDockFolded);
+  const toggleDock = useUiStore((s) => s.toggleLoadMapDock);
+  const [space, setSpace] = useState<{ width?: number; height?: number }>({});
   const selection = resolveSelection(map, picked, filter.showDims);
+
+  useEffect(() => {
+    const rowEl = row.current;
+    const scrollEl = scroller.current;
+    if (!rowEl || !scrollEl) return;
+    const measure = () =>
+      setSpace({ width: rowEl.clientWidth || undefined, height: scrollEl.clientHeight || undefined });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(rowEl);
+    observer.observe(scrollEl);
+    return () => observer.disconnect();
+  }, []);
+
+  const beside = space.width === undefined || dockFitsBeside(space.width);
+  const dockWidth = clampDockWidth(storedWidth, space.width);
+  const compared = compare
+    ? map.bands.flatMap((band) =>
+        band.groups.filter((group) => group.id === compare.groupId).map((group) => ({ band, group })),
+      )[0]
+    : undefined;
+  const pair = compared ? comparison(compared.group) : null;
 
   const pickItem = (item: LoadItem) => {
     setCategory(item.kind);
@@ -73,11 +110,8 @@ function MapBody({ map, stale }: { map: LoadMap; stale: boolean }) {
 
   return (
     <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto", stale && "opacity-60")}>
-      <div className="flex flex-wrap">
-        <section
-          aria-label="Prompt flow"
-          className="flex min-w-0 flex-[999_1_560px] flex-col gap-3 border-r p-4"
-        >
+      <div ref={row} className={cn("flex", !beside && "flex-col")}>
+        <section aria-label="Prompt flow" className="flex min-w-0 flex-1 flex-col gap-3 p-4">
           <div className="flex flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold">
@@ -122,16 +156,40 @@ function MapBody({ map, stale }: { map: LoadMap; stale: boolean }) {
             ))}
           </div>
         </section>
-        <div className="sticky top-0 max-h-[calc(100vh-3.5rem)] min-w-0 max-w-[400px] flex-[1_1_320px] self-start overflow-auto p-4">
-          <WhyPanel
-            map={map}
-            selection={selection}
-            showDims={filter.showDims}
-            onSelect={setPicked}
-            onPickItem={pickItem}
-          />
-        </div>
+        <Dock
+          id={dockId}
+          beside={beside}
+          folded={beside && storedFolded}
+          width={dockWidth}
+          max={dockMaxWidth(space.width)}
+          height={space.height}
+          onWidth={(width) => setDockWidth(clampDockWidth(width, space.width))}
+          onToggle={toggleDock}
+        >
+          {(headerAction) => (
+            <WhyPanel
+              map={map}
+              selection={selection}
+              showDims={filter.showDims}
+              onSelect={setPicked}
+              onPickItem={pickItem}
+              onCompare={(groupId, leftId) => setCompare({ groupId, leftId })}
+              headerAction={headerAction}
+            />
+          )}
+        </Dock>
       </div>
+      {compare && compared && pair && (
+        <CompareDialog
+          map={map}
+          role={compared.band.role}
+          sent={pair.sent}
+          others={pair.others}
+          leftId={compare.leftId}
+          onLeft={(leftId) => setCompare({ ...compare, leftId })}
+          onClose={() => setCompare(null)}
+        />
+      )}
       <Inventory
         map={map}
         filter={filter}

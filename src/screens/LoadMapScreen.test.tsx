@@ -1,31 +1,95 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { harborMap } from "@/lib/loadMap.fixture";
-import type { Snapshot } from "@/lib/types";
+import type { LoadMap, Snapshot } from "@/lib/types";
+import { usePlanStore } from "@/state/planStore";
 import { useUiStore } from "@/state/uiStore";
+import { useUnsavedChangesStore } from "@/state/unsavedChangesStore";
 import { LoadMapScreen } from "./LoadMapScreen";
 
-const { loadMapQuery, snapshotQuery, openDialog } = vi.hoisted(() => ({
+const { loadMapQuery, snapshotQuery, fileQuery, tomlQuery, invoke, openDialog } = vi.hoisted(() => ({
   loadMapQuery: vi.fn(),
   snapshotQuery: vi.fn(),
+  fileQuery: vi.fn(),
+  tomlQuery: vi.fn(),
+  invoke: vi.fn(),
   openDialog: vi.fn(),
 }));
 vi.mock("@/lib/queries", () => ({
-  queryKeys: { snapshot: ["snapshot"], loadMaps: ["loadMap"] },
+  queryKeys: { snapshot: ["snapshot"], loadMaps: ["loadMap"], file: (path: string) => ["file", path] },
   useSnapshot: snapshotQuery,
   useLoadMap: loadMapQuery,
+  useFileText: fileQuery,
+  useTomlText: tomlQuery,
 }));
+vi.mock("@/lib/rpc", () => ({ rpc: invoke }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openDialog }));
+
+const PROJECT_CONFIG = "/work/harbor/.codex/config.toml";
+const USER_CONFIG = "/home/me/.codex/config.toml";
+
+beforeEach(() => {
+  // jsdom has no layout; CodeMirror measures text ranges.
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect();
+  // jsdom has no modal dialogs.
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
+  // Unreadable by default, so cards show what the map found.
+  fileQuery.mockReturnValue({ data: undefined, isError: true, isLoading: false, error: new Error("gone") });
+  tomlQuery.mockImplementation((path: string, key: string) => ({
+    data: {
+      path,
+      key,
+      value: path === PROJECT_CONFIG ? "Ship small.\n" : "Be brief.\nShip small.\n",
+      hash: path === PROJECT_CONFIG ? "hash-project" : "hash-user",
+    },
+    error: null,
+    isFetching: false,
+  }));
+});
 
 afterEach(() => {
   cleanup();
   useUiStore.setState(useUiStore.getInitialState(), true);
+  usePlanStore.setState(usePlanStore.getInitialState(), true);
+  useUnsavedChangesStore.setState(useUnsavedChangesStore.getInitialState(), true);
   loadMapQuery.mockReset();
   snapshotQuery.mockReset();
+  fileQuery.mockReset();
+  tomlQuery.mockReset();
+  invoke.mockReset();
   openDialog.mockReset();
 });
+
+/** The harbor map, with the user's replaced developer_instructions readable too. */
+function mapWithUserText(): LoadMap {
+  const map = harborMap();
+  const di = map.bands[0]?.groups[0];
+  const user = di?.sources[1];
+  if (!di || !user) throw new Error("fixture changed");
+  di.sources[1] = {
+    ...user,
+    path: USER_CONFIG,
+    combine: { rule: "replaced", text: "There is no way to append to developer_instructions." },
+    detail: [
+      {
+        type: "text",
+        label: "developer_instructions",
+        key: "developer_instructions",
+        text: "Be brief.\nShip small.\n",
+        truncated: false,
+      },
+    ],
+  };
+  return map;
+}
 
 function view(
   projects: Snapshot["projects"] = [{ root: "/work/harbor", trackedBy: ["codex"], exists: true }],
@@ -241,4 +305,152 @@ it("asks for a folder when no project is tracked", () => {
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start in" }).disabled).toBe(true);
   expect(screen.getByRole("heading", { name: "Pick a folder to map" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Choose a folder" })).toBeTruthy();
+});
+
+it("resizes the Why dock from the keyboard, resets it and folds it to a strip", async () => {
+  view();
+  const rail = screen.getByRole("separator", { name: "Resize the Why panel" });
+  expect(rail.getAttribute("aria-valuenow")).toBe("480");
+  fireEvent.keyDown(rail, { key: "ArrowLeft" });
+  expect(rail.getAttribute("aria-valuenow")).toBe("490");
+  fireEvent.keyDown(rail, { key: "ArrowRight", shiftKey: true });
+  expect(rail.getAttribute("aria-valuenow")).toBe("440");
+  fireEvent.keyDown(rail, { key: "Home" });
+  expect(rail.getAttribute("aria-valuenow")).toBe("360");
+  fireEvent.keyDown(rail, { key: "End" });
+  expect(rail.getAttribute("aria-valuenow")).toBe(rail.getAttribute("aria-valuemax"));
+  fireEvent.doubleClick(rail);
+  expect(useUiStore.getState().loadMapDockWidth).toBe(480);
+
+  await click(why().getByRole("button", { name: "Fold the Why panel" }));
+  expect(screen.queryByRole("complementary", { name: "Why" })).toBeNull();
+  expect(screen.queryByRole("separator", { name: "Resize the Why panel" })).toBeNull();
+  await click(screen.getByRole("button", { name: "Show the Why panel" }));
+  expect(why().getByText("harbor/.codex/config.toml")).toBeTruthy();
+});
+
+it("folds and unfolds the dock's sections", async () => {
+  view();
+  const toggle = why().getByRole("button", { name: "Why" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  await click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(why().queryByText("Why di.layer.0.")).toBeNull();
+  // The choice holds when another card is picked.
+  await click(flow().getByRole("button", { name: /~\/\.codex\/skills\// }));
+  expect(why().queryByText("Why skills.codex.")).toBeNull();
+  await click(toggle);
+  expect(why().getByText("Why skills.codex.")).toBeTruthy();
+});
+
+it("shows the whole file with the sent value tinted and the rest folded away", async () => {
+  const text =
+    'model = "gpt-6"\ndeveloper_instructions = """\nShip small.\n"""\n\n[features]\nhooks = true\n';
+  fileQuery.mockReturnValue({
+    data: { path: PROJECT_CONFIG, text, hash: "h", mtimeMs: 0, mode: 0o600, language: "toml" },
+    isError: false,
+    isLoading: false,
+  });
+  view();
+  expect(why().getByText("developer_instructions · lines 2–4 of 8")).toBeTruthy();
+  const aside = screen.getByRole("complementary", { name: "Why" });
+  await waitFor(() => expect(aside.querySelectorAll(".cm-load-focus-sent")).toHaveLength(3));
+  expect(why().getByRole("button", { name: "Show line 1" })).toBeTruthy();
+  const rest = why().getByRole("button", { name: "Show lines 5–8" });
+  expect(aside.querySelector(".cm-content")?.textContent).not.toContain("hooks");
+  await click(rest);
+  expect(aside.querySelector(".cm-content")?.textContent).toContain("hooks = true");
+  await click(why().getByRole("button", { name: "Whole file" }));
+  expect(why().queryByRole("button", { name: "Show line 1" })).toBeNull();
+  await click(why().getByRole("button", { name: "Whole file" }));
+  expect(why().getByRole("button", { name: "Show line 1" })).toBeTruthy();
+});
+
+it("shows a file whose sent value runs to its last line without folding the blank end", async () => {
+  // The block ends on the last line, so only the empty line after the final newline is left over.
+  const text = '# Rules for this repo.\ndeveloper_instructions = """\nShip small.\n"""\n';
+  fileQuery.mockReturnValue({
+    data: { path: PROJECT_CONFIG, text, hash: "h", mtimeMs: 0, mode: 0o600, language: "toml" },
+    isError: false,
+    isLoading: false,
+  });
+  view();
+  expect(why().getByText("developer_instructions · lines 2–4 of 5")).toBeTruthy();
+  const aside = screen.getByRole("complementary", { name: "Why" });
+  await waitFor(() => expect(aside.querySelectorAll(".cm-load-focus-sent")).toHaveLength(3));
+  expect(why().getByRole("button", { name: "Show line 1" })).toBeTruthy();
+  expect(why().queryByRole("button", { name: "Show line 5" })).toBeNull();
+  expect(why().queryByText(/Couldn’t show the file/)).toBeNull();
+});
+
+it("compares what isn't sent with what is, and saves an edit through the review step", async () => {
+  view(undefined, mapWithUserText());
+  // The sent card offers the comparison too, but start from the replaced one.
+  expect(why().getByRole("button", { name: "Compare" })).toBeTruthy();
+  await click(flow().getByRole("button", { name: /~\/\.codex\/config\.toml/ }));
+  await click(why().getByRole("button", { name: "Compare" }));
+  const dialog = within(screen.getByRole("dialog", { name: "developer_instructions: what Codex gets" }));
+  expect(tomlQuery).toHaveBeenCalledWith(PROJECT_CONFIG, "developer_instructions");
+  expect(tomlQuery).toHaveBeenCalledWith(USER_CONFIG, "developer_instructions");
+  expect(dialog.getByText("There is no way to append to developer_instructions.")).toBeTruthy();
+  expect(dialog.getByText("1 line shared · 1 line not sent · 0 lines only in what’s sent")).toBeTruthy();
+  expect(dialog.getByText(USER_CONFIG)).toBeTruthy();
+  expect(dialog.getByText(PROJECT_CONFIG)).toBeTruthy();
+
+  await click(dialog.getByRole("button", { name: "Sent only" }));
+  expect(dialog.queryByText(USER_CONFIG)).toBeNull();
+  await click(dialog.getByRole("button", { name: "Side by side" }));
+
+  expect(dialog.queryByRole("button", { name: "Add this line to the sent value" })).toBeNull();
+  await click(dialog.getByRole("button", { name: /Edit what’s sent/ }));
+  expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Review & save…" }).disabled).toBe(true);
+  // The arrow beside the not-sent line, for the mouse; gutters are hidden from assistive tech.
+  await click(await dialog.findByRole("button", { name: "Add this line to the sent value", hidden: true }));
+  expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Add all not-sent lines" }).disabled).toBe(
+    true,
+  );
+  await waitFor(() =>
+    expect(dialog.getByText("2 lines shared · 0 lines not sent · 0 lines only in what’s sent")).toBeTruthy(),
+  );
+
+  // A refused preview is shown in the dialog, where a toast would be hidden behind it.
+  invoke.mockRejectedValueOnce({ code: "readOnly", message: "ACE_READ_ONLY is set; writes are disabled" });
+  await click(dialog.getByRole("button", { name: "Review & save…" }));
+  expect(dialog.getByRole("alert").textContent).toContain("ACE_READ_ONLY is set");
+  expect(usePlanStore.getState().plan).toBeNull();
+
+  const plan = { path: PROJECT_CONFIG, description: "Set developer_instructions in config.toml" };
+  invoke.mockResolvedValue(plan);
+  await click(dialog.getByRole("button", { name: "Review & save…" }));
+  expect(invoke).toHaveBeenCalledWith("preview_set_toml_text", {
+    path: PROJECT_CONFIG,
+    key: "developer_instructions",
+    value: "Be brief.\nShip small.\n",
+    baseHash: "hash-project",
+  });
+  await waitFor(() => expect(usePlanStore.getState().plan).toBe(plan));
+  await act(async () => {
+    usePlanStore.getState().finish({ path: PROJECT_CONFIG, newHash: "next", backupPath: null } as never);
+  });
+  // Saved: back to reading, and closing doesn't ask about unsaved changes.
+  expect(dialog.getByRole("button", { name: /Edit what’s sent/ })).toBeTruthy();
+  await click(dialog.getByRole("button", { name: "Done" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("asks before closing the comparison with unsaved edits", async () => {
+  view(undefined, mapWithUserText());
+  await click(why().getByRole("button", { name: "Compare" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await click(dialog.getByRole("button", { name: /Edit what’s sent/ }));
+  await click(dialog.getByRole("button", { name: "Add all not-sent lines" }));
+  expect(dialog.getByText("2 lines shared · 0 lines not sent · 0 lines only in what’s sent")).toBeTruthy();
+  await click(dialog.getByRole("button", { name: "Close" }));
+  expect(useUnsavedChangesStore.getState().path).toBe(PROJECT_CONFIG);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  await act(async () => {
+    useUnsavedChangesStore.getState().finish("discard");
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
 });

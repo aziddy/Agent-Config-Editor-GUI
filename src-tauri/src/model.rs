@@ -616,6 +616,17 @@ pub struct FileText {
     pub language: String,
 }
 
+/// A top-level text value of a TOML file, read together with the hash of the same read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TomlText {
+    pub path: String,
+    pub key: String,
+    /// `None` when the file doesn't set the key.
+    pub value: Option<String>,
+    pub hash: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodexSettings {
@@ -675,6 +686,11 @@ pub enum Mutation {
     },
     TomlAutomation {
         patch: Value,
+    },
+    /// Set a top-level key to text, written as a `"""` block when it has line breaks.
+    TomlText {
+        key: String,
+        value: String,
     },
     Frontmatter {
         changes: Vec<FrontmatterChange>,
@@ -887,6 +903,8 @@ pub enum LoadDetail {
     },
     Text {
         label: String,
+        /// The config key that holds the text, such as `developer_instructions`.
+        key: Option<String>,
         text: String,
         truncated: bool,
     },

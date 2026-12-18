@@ -43,6 +43,7 @@ export function useApplyPlan() {
         void qc.invalidateQueries({ queryKey: queryKeys.file(extra.path) });
       }
       void qc.invalidateQueries({ queryKey: ["dir"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.loadMaps });
     },
     onSuccess: (result, plan) => {
       toast.success(plan.description, {

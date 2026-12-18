@@ -569,6 +569,7 @@ fn developer_instructions_group(cx: &Cx<'_>, d: &mut Draft) -> LoadGroup {
                 .at(path)
                 .with(text_detail(
                     format!("developer_instructions in {file}"),
+                    "developer_instructions",
                     text,
                 )),
             );
@@ -579,7 +580,11 @@ fn developer_instructions_group(cx: &Cx<'_>, d: &mut Draft) -> LoadGroup {
         let id = format!("di.layer.{i}");
         let label = layer_label(cx, layer);
         let path = layer.config.clone().unwrap_or_else(|| layer.dot.clone());
-        let detail = text_detail(format!("developer_instructions in {label}"), text);
+        let detail = text_detail(
+            format!("developer_instructions in {label}"),
+            "developer_instructions",
+            text,
+        );
         let is_winner = winner.is_some_and(|(w, _, _)| w == i);
         let card = if !layer.trusted {
             let why = format!(
@@ -664,7 +669,11 @@ fn developer_instructions_group(cx: &Cx<'_>, d: &mut Draft) -> LoadGroup {
     }
 
     if let Some(text) = &user_text {
-        let detail = text_detail(format!("developer_instructions in {}", cx.user_label), text);
+        let detail = text_detail(
+            format!("developer_instructions in {}", cx.user_label),
+            "developer_instructions",
+            text,
+        );
         let card = match &winner_label {
             Some(by) => {
                 let why = format!(

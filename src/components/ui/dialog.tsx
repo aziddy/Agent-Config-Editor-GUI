@@ -10,6 +10,8 @@ export interface DialogProps {
   children?: ReactNode;
   footer?: ReactNode;
   className?: string;
+  /** Classes for the area between the title and the footer. */
+  bodyClassName?: string;
   initialFocusRef?: RefObject<HTMLElement | null>;
 }
 
@@ -21,6 +23,7 @@ export function Dialog({
   children,
   footer,
   className,
+  bodyClassName,
   initialFocusRef,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -93,7 +96,7 @@ export function Dialog({
           <X className="h-4 w-4" />
         </button>
       </div>
-      <div className="px-4 pb-2">{children}</div>
+      <div className={cn("px-4 pb-2", bodyClassName)}>{children}</div>
       {footer && <div className="flex justify-end gap-2 p-4 border-t">{footer}</div>}
     </dialog>
   );
