@@ -354,6 +354,7 @@ export interface CodexSettings {
   providerNames: string[];
   permissionProfiles: string[];
   namedPermissions: boolean;
+  legacyMemoryStoreAbsent: boolean;
   unsupportedPaths: string[][];
 }
 

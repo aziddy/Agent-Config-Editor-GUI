@@ -89,7 +89,7 @@ it("offers documented unset flags without suggesting ignored switches or duplica
     ["features", "code_mode"],
   ]);
   expect(fields.filter((field) => field.path[1] === "hooks")).toHaveLength(1);
-  expect(fields.find((field) => field.path[1] === "fast_mode")?.help).toContain("default enabled");
+  expect(fields.find((field) => field.path[1] === "fast_mode")?.fallback).toBe(true);
   expect(fields.find((field) => field.path[1] === "prevent_idle_sleep")?.help).toContain("Experimental");
   expect(fields.find((field) => field.path[1] === "js_repl")).toBeTruthy();
   expect(fields.find((field) => field.path[1] === "code_mode")).toBeTruthy();

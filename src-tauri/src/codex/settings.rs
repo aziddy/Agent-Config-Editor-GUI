@@ -33,6 +33,10 @@ const NON_NEGATIVE: SettingKind = SettingKind::Integer {
 pub const FIELDS: &[(&[&str], SettingKind)] = &[
     (&["model"], SettingKind::Text),
     (&["model_provider"], SettingKind::Text),
+    (
+        &["oss_provider"],
+        SettingKind::Choice(&["lmstudio", "ollama"]),
+    ),
     (&["service_tier"], SettingKind::Text),
     (&["model_reasoning_effort"], SettingKind::Text),
     (&["plan_mode_reasoning_effort"], SettingKind::Text),
@@ -66,10 +70,38 @@ pub const FIELDS: &[(&[&str], SettingKind)] = &[
         SettingKind::StringList,
     ),
     (
+        &["sandbox_workspace_write", "exclude_tmpdir_env_var"],
+        SettingKind::Boolean,
+    ),
+    (
+        &["sandbox_workspace_write", "exclude_slash_tmp"],
+        SettingKind::Boolean,
+    ),
+    (
         &["web_search"],
         SettingKind::Choice(&["disabled", "cached", "indexed", "live"]),
     ),
     (&["developer_instructions"], SettingKind::Text),
+    (&["compact_prompt"], SettingKind::Text),
+    (
+        &["tools", "web_search", "allowed_domains"],
+        SettingKind::StringList,
+    ),
+    (
+        &["tools", "web_search", "context_size"],
+        SettingKind::Choice(&["low", "medium", "high"]),
+    ),
+    (&["goals", "max_goal_token_budget"], POSITIVE),
+    (&["mcp_optional_startup_grace_ms"], NON_NEGATIVE),
+    (&["thread_unload_delay_secs"], NON_NEGATIVE),
+    (&["background_terminal_max_timeout"], NON_NEGATIVE),
+    (&["check_for_update_on_startup"], SettingKind::Boolean),
+    (&["memories", "version"], SettingKind::Choice(&["v1", "v2"])),
+    (&["memories", "dual_write"], SettingKind::Boolean),
+    (
+        &["memories", "consolidation_service_tier"],
+        SettingKind::Text,
+    ),
     (&["memories", "generate_memories"], SettingKind::Boolean),
     (&["memories", "use_memories"], SettingKind::Boolean),
     (&["tui", "status_line"], SettingKind::StringList),
@@ -79,6 +111,10 @@ pub const FIELDS: &[(&[&str], SettingKind)] = &[
     (&["review_model"], SettingKind::Text),
     (&["model_context_window"], POSITIVE),
     (&["model_auto_compact_token_limit"], POSITIVE),
+    (
+        &["model_post_turn_compact_threshold_percent"],
+        SettingKind::Integer { min: 0, max: 100 },
+    ),
     (
         &["model_auto_compact_token_limit_scope"],
         SettingKind::Choice(&["total", "body_after_prefix"]),
@@ -93,6 +129,13 @@ pub const FIELDS: &[(&[&str], SettingKind)] = &[
         SettingKind::Text,
     ),
     (&["agents", "interrupt_message"], SettingKind::Boolean),
+    (
+        &["agents", "max_depth"],
+        SettingKind::Integer {
+            min: 0,
+            max: i32::MAX as i64,
+        },
+    ),
     (
         &["history", "persistence"],
         SettingKind::Choice(&["save-all", "none"]),
@@ -125,6 +168,12 @@ pub const FIELDS: &[(&[&str], SettingKind)] = &[
     (&["project_doc_max_bytes"], NON_NEGATIVE),
     (&["project_doc_fallback_filenames"], SettingKind::StringList),
     (&["project_root_markers"], SettingKind::StringList),
+    (&["skills", "bundled", "enabled"], SettingKind::Boolean),
+    (&["skills", "include_instructions"], SettingKind::Boolean),
+    (
+        &["skills", "catalog_layout"],
+        SettingKind::Choice(&["legacy", "descriptions", "descriptions_and_names"]),
+    ),
     (
         &["skills", "max_context_tokens"],
         SettingKind::Integer { min: 1, max: 10000 },
@@ -143,11 +192,11 @@ pub const FIELDS: &[(&[&str], SettingKind)] = &[
     ),
     (
         &["memories", "max_raw_memories_for_consolidation"],
-        SettingKind::Integer { min: 0, max: 4096 },
+        SettingKind::Integer { min: 1, max: 4096 },
     ),
     (
         &["memories", "max_rollouts_per_startup"],
-        SettingKind::Integer { min: 0, max: 128 },
+        SettingKind::Integer { min: 1, max: 128 },
     ),
     (
         &["memories", "min_rollout_idle_hours"],
@@ -179,6 +228,40 @@ pub const FIELDS: &[(&[&str], SettingKind)] = &[
     ),
     (&["tui", "auto_recap"], SettingKind::Boolean),
     (&["tui", "show_tooltips"], SettingKind::Boolean),
+    (&["tui", "terminal_title"], SettingKind::StringList),
+    (&["tui", "status_line_use_colors"], SettingKind::Boolean),
+    (
+        &["tui", "copy_on_select"],
+        SettingKind::Choice(&["auto", "always", "never"]),
+    ),
+    (
+        &["tui", "copy_on_select_clear_selection"],
+        SettingKind::Boolean,
+    ),
+    (
+        &["tui", "right_click_paste"],
+        SettingKind::Choice(&["auto", "on", "off"]),
+    ),
+    (
+        &["tui", "max_conversation_width"],
+        SettingKind::Integer {
+            min: 20,
+            max: 65535,
+        },
+    ),
+    (&["tui", "raw_output_mode"], SettingKind::Boolean),
+    (&["tui", "fullscreen_transcript"], SettingKind::Boolean),
+    (&["tui", "collapse_turn_details"], SettingKind::Boolean),
+    (&["tui", "disable_paste_burst"], SettingKind::Boolean),
+    (&["tui", "show_server_version_notice"], SettingKind::Boolean),
+    (
+        &["tui", "close_command_center_on_chat_switch"],
+        SettingKind::Boolean,
+    ),
+    (&["tui", "rendering", "lists"], SettingKind::Boolean),
+    (&["tui", "rendering", "tables"], SettingKind::Boolean),
+    (&["tui", "rendering", "math"], SettingKind::Boolean),
+    (&["tui", "rendering", "mermaid"], SettingKind::Boolean),
     (
         &["file_opener"],
         SettingKind::Choice(&["vscode", "vscode-insiders", "windsurf", "cursor", "none"]),
@@ -369,6 +452,11 @@ pub fn read(homes: &Homes) -> AppResult<CodexSettings> {
         provider_names: names("model_providers"),
         permission_profiles: names("permissions"),
         named_permissions: doc.contains_key("default_permissions"),
+        // Like Codex, only assume a fresh memory store on confirmed absence.
+        legacy_memory_store_absent: matches!(
+            homes.codex_home.join("memories").try_exists(),
+            Ok(false)
+        ),
         unsupported_paths,
     })
 }
