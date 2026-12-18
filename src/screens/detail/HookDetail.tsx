@@ -1,9 +1,9 @@
 import { FileCode2 } from "lucide-react";
-import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { hookFields, hookTrigger } from "@/lib/hooks";
 import type { HookEvent } from "@/lib/types";
+import { useUiStore } from "@/state/uiStore";
 
 interface Props {
   hook: HookEvent;
@@ -25,7 +25,10 @@ function SourceFile({ file, onOpenFile }: { file: string; onOpenFile: Props["onO
 }
 
 export function HookDetail({ hook, onOpenFile }: Props) {
-  const [explain, setExplain] = useState(true);
+  const explain = useUiStore((s) => s.explainHookFields);
+  const setExplain = useUiStore((s) => s.setExplainHookFields);
+  const showUnused = useUiStore((s) => s.showUnusedHookFields);
+  const setShowUnused = useUiStore((s) => s.setShowUnusedHookFields);
   const file = hook.entries[0]?.origin.file;
   const sharedFile = file && hook.entries.every((entry) => entry.origin.file === file);
 
@@ -34,10 +37,16 @@ export function HookDetail({ hook, onOpenFile }: Props) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm">{hookTrigger(hook.event)}</p>
         {hook.entries.length > 0 && (
-          <label className="flex items-center gap-2 text-xs">
-            Explain fields
-            <Switch aria-label="Explain fields" checked={explain} onCheckedChange={setExplain} />
-          </label>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <label className="flex items-center gap-2">
+              Explain fields
+              <Switch aria-label="Explain fields" checked={explain} onCheckedChange={setExplain} />
+            </label>
+            <label className="flex items-center gap-2">
+              Show unused fields
+              <Switch aria-label="Show unused fields" checked={showUnused} onCheckedChange={setShowUnused} />
+            </label>
+          </div>
         )}
       </div>
       {sharedFile && <SourceFile file={file} onOpenFile={onOpenFile} />}
@@ -70,19 +79,22 @@ export function HookDetail({ hook, onOpenFile }: Props) {
                 )}
                 {!sharedFile && <SourceFile file={file} onOpenFile={onOpenFile} />}
               </div>
-              <dl className="divide-y divide-border/60 text-xs">
-                {hookFields(hook, entry).map((field) => (
+              <dl className="grid grid-cols-[fit-content(40%)_minmax(0,1fr)] divide-y divide-border/60 text-xs">
+                {hookFields(hook, entry, showUnused).map((field) => (
                   <div
                     key={field.key}
-                    className="flex items-baseline gap-x-3 px-3 py-2 [overflow-wrap:anywhere]"
+                    data-unused={field.unused}
+                    className="col-span-full grid grid-cols-subgrid items-baseline gap-x-3 px-3 py-2 [overflow-wrap:anywhere] data-[unused=true]:bg-muted/20"
                   >
-                    <dt className="min-w-[min(30%,6rem)] max-w-[40%] shrink-0 font-mono text-muted-foreground">
-                      {field.key}
-                    </dt>
-                    <dd className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <dt className="font-mono text-muted-foreground">{field.key}</dt>
+                    <dd className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
                       <div className="min-w-[min(100%,8rem)]">
-                        <code className="whitespace-pre-wrap">{field.value}</code>
-                        {field.defaulted && (
+                        {field.value === null ? (
+                          <span className="italic text-muted-foreground">Not set</span>
+                        ) : (
+                          <code className="whitespace-pre-wrap">{field.value}</code>
+                        )}
+                        {field.unused && field.value !== null && (
                           <span className="ml-2 text-[11px] text-muted-foreground">Default</span>
                         )}
                       </div>
