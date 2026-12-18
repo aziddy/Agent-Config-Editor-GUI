@@ -4,7 +4,6 @@ import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { TopBar } from "@/components/TopBar";
 import { Button } from "@/components/ui/button";
-import { Select } from "@/components/ui/select";
 import { basename } from "@/lib/entities";
 import { describeError } from "@/lib/errors";
 import {
@@ -22,6 +21,7 @@ import { useUiStore } from "@/state/uiStore";
 import { Flow } from "./loadmap/Flow";
 import { Inventory } from "./loadmap/Inventory";
 import { CheckToggle, Pill, ScopeSwatch } from "./loadmap/parts";
+import { SearchableSelect } from "./loadmap/SearchableSelect";
 import { WhyPanel } from "./loadmap/WhyPanel";
 
 const AGENTS: Agent[] = ["codex", "claude"];
@@ -168,12 +168,21 @@ export function LoadMapScreen() {
     (projects.find((project) => project.trackedBy.includes(agent)) ?? projects[0])?.root ??
     null;
   const query = useLoadMap(agent, start);
-  const map = query.data;
+  // Keep the previous map visible while loading, but don't offer folders from the previous target.
+  const map = query.isPlaceholderData ? undefined : query.data;
 
   const roots = projects.map((project) => project.root);
   const mapRoot = map?.projectRoot ?? start;
   const project =
     mapRoot === null ? null : roots.includes(mapRoot) ? mapRoot : owningRoot(roots, map?.startDir ?? mapRoot);
+  const projectOptions = roots.map((path) => ({ path, label: basename(path) || path }));
+  if (project === null && mapRoot !== null) {
+    projectOptions.unshift({
+      path: mapRoot,
+      label: `${map?.projectName ?? (basename(mapRoot) || mapRoot)} (not tracked)`,
+    });
+  }
+  const chooseStart = (path: string) => setTarget({ start: path });
 
   const browse = async () => {
     try {
@@ -191,41 +200,28 @@ export function LoadMapScreen() {
 
   const controls = (
     <>
-      <Select
-        aria-label="Project"
-        className="max-w-[220px]"
-        value={project ?? mapRoot ?? ""}
-        onChange={(e) => setTarget({ start: e.target.value })}
-        disabled={roots.length === 0 && mapRoot === null}
-      >
-        {mapRoot === null && <option value="">No project</option>}
-        {project === null && mapRoot !== null && (
-          <option value={mapRoot}>{map?.projectName ?? basename(mapRoot)} (not tracked)</option>
-        )}
-        {projects.map((p) => (
-          <option key={p.root} value={p.root} title={p.root}>
-            {basename(p.root)}
-          </option>
-        ))}
-      </Select>
-      <label className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        Start in
-        <Select
-          aria-label="Start in"
-          className="max-w-[260px] text-foreground"
-          value={map?.startDir ?? ""}
-          onChange={(e) => setTarget({ start: e.target.value })}
-          disabled={!map}
-        >
-          {!map && <option value="">…</option>}
-          {map?.startDirs.map((dir) => (
-            <option key={dir.path} value={dir.path} title={dir.path}>
-              {dir.label}
-            </option>
-          ))}
-          {map?.startDirsTruncated && <option disabled>More folders: use Browse</option>}
-        </Select>
-      </label>
+      <SearchableSelect
+        label="Project"
+        title="Projects"
+        className="w-[220px]"
+        placeholder="No project"
+        options={projectOptions}
+        value={project ?? mapRoot}
+        onChange={chooseStart}
+      />
+      <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="shrink-0">Start in</span>
+        <SearchableSelect
+          label="Start in"
+          title="Folders"
+          className="w-[260px]"
+          placeholder="…"
+          options={map?.startDirs ?? []}
+          value={map?.startDir ?? null}
+          onChange={chooseStart}
+          footer={map?.startDirsTruncated ? "More folders: use Browse" : undefined}
+        />
+      </div>
       <Button
         variant="outline"
         size="sm"
@@ -258,8 +254,8 @@ export function LoadMapScreen() {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <TopBar controls={controls} />
-      {map ? (
-        <MapBody map={map} stale={query.isPlaceholderData || query.isFetching} />
+      {query.data ? (
+        <MapBody map={query.data} stale={query.isPlaceholderData || query.isFetching} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-start gap-3 overflow-auto p-4">
           {start === null ? (

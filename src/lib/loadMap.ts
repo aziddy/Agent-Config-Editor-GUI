@@ -1,4 +1,4 @@
-import { KIND_LABELS, KIND_ORDER } from "./entities";
+import { basename, dirname, KIND_LABELS, KIND_ORDER } from "./entities";
 import type {
   Agent,
   EntityKind,
@@ -11,6 +11,7 @@ import type {
   LoadScope,
   LoadSource,
   LoadSourceKind,
+  LoadStartDir,
   LoadStatus,
 } from "./types";
 
@@ -256,4 +257,25 @@ export function owningRoot(roots: string[], path: string): string | null {
     }
   }
   return best;
+}
+
+/** Keep the supplied order within each group, with folder names ahead of parent-path matches. */
+export function searchFolders(options: LoadStartDir[], search: string) {
+  // Start-in labels end in a slash, while the underlying paths generally don't.
+  const query = search.trim().replace(/\/+$/, "").toLowerCase();
+  const counts = new Map<string, number>();
+  const matches = [];
+  for (const option of options) {
+    const name = basename(option.path).toLowerCase();
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (!option.path.toLowerCase().includes(query)) continue;
+    const rank = !query || name === query ? 0 : name.startsWith(query) ? 1 : name.includes(query) ? 2 : 3;
+    matches.push({ option, name, rank });
+  }
+  return matches
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ option, name, rank }) => ({
+      ...option,
+      parent: rank === 3 || (counts.get(name) ?? 0) > 1 ? dirname(option.path) : null,
+    }));
 }
