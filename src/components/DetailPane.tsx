@@ -39,7 +39,7 @@ function Overview({ entity, onOpenFile }: { entity: AnyEntity; onOpenFile: (p: s
     case "plugin":
       return <PluginDetail plugin={entity.data} />;
     case "hook":
-      return <HookDetail hook={entity.data} />;
+      return <HookDetail hook={entity.data} onOpenFile={onOpenFile} />;
     case "automation":
       return <AutomationDetail automation={entity.data} onOpenFile={onOpenFile} />;
     case "memory":

@@ -172,6 +172,8 @@ export interface HookEntry {
   hookType: string;
   command: string;
   timeout: number | null;
+  async: boolean | null;
+  extra: JsonMap;
   origin: Origin;
   trustEntryPresent: boolean | null;
 }

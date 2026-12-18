@@ -456,6 +456,13 @@ fn scans_the_fixture_home() {
     assert_eq!(pre.entries[0].command, "/hooks/pre-tool-use.sh");
     assert_eq!(pre.entries[0].hook_type, "command");
     assert_eq!(pre.entries[0].timeout, Some(5.0));
+    assert_eq!(pre.entries[0].run_async, Some(true));
+    let handler = serde_json::to_value(&pre.entries[0]).unwrap();
+    assert_eq!(handler["async"], true);
+    assert_eq!(
+        handler["extra"],
+        serde_json::json!({"statusMessage": "Checking tool"})
+    );
     assert_eq!(pre.entries[0].matcher, None);
     assert_eq!(pre.entries[0].trust_entry_present, Some(true));
     assert_eq!(pre.entries[0].origin.file, p(&root, ".codex/hooks.json"));
@@ -466,6 +473,7 @@ fn scans_the_fixture_home() {
         }
     );
     let stop = snap.hooks.iter().find(|h| h.event == "Stop").unwrap();
+    assert_eq!(stop.entries[0].run_async, None);
     assert_eq!(stop.entries[0].trust_entry_present, Some(false));
     assert_eq!(stop.entries[0].matcher.as_deref(), Some("*"));
 

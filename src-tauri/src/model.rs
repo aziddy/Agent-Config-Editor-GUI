@@ -328,11 +328,54 @@ pub struct SlashCommand {
 pub struct HookEntry {
     pub matcher: Option<String>,
     pub hook_type: String,
+    /// Command text, or a searchable description for other handler types.
     pub command: String,
     pub timeout: Option<f64>,
+    /// Keep an omitted setting distinct from an explicit false.
+    #[serde(rename = "async")]
+    pub run_async: Option<bool>,
+    /// Other handler fields (including MCP arguments) in file order.
+    pub extra: Map<String, Value>,
     pub origin: Origin,
     /// Codex only: a `[hooks.state."…"]` trust entry exists for this hook.
     pub trust_entry_present: Option<bool>,
+}
+
+impl HookEntry {
+    pub(crate) fn from_handler(
+        handler: &Map<String, Value>,
+        matcher: Option<String>,
+        origin: Origin,
+        trust_entry_present: Option<bool>,
+    ) -> Self {
+        let string = |key: &str| handler.get(key).and_then(Value::as_str);
+        let command = match (
+            string("command"),
+            string("prompt"),
+            string("server"),
+            string("tool"),
+        ) {
+            (Some(text), ..) | (_, Some(text), ..) => text.to_owned(),
+            (_, _, Some(server), Some(tool)) => format!("mcp:{server}/{tool}"),
+            _ => String::new(),
+        };
+        Self {
+            matcher,
+            hook_type: string("type").unwrap_or("command").to_owned(),
+            command,
+            timeout: handler.get("timeout").and_then(Value::as_f64),
+            run_async: handler.get("async").and_then(Value::as_bool),
+            extra: handler
+                .iter()
+                .filter(|(key, _)| {
+                    !matches!(key.as_str(), "type" | "command" | "timeout" | "async")
+                })
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+            origin,
+            trust_entry_present,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

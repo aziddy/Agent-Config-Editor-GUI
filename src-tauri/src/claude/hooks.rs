@@ -83,20 +83,15 @@ pub fn entries_from_file(
                 };
                 let i_s = i.to_string();
                 let j_s = j.to_string();
-                entries.push(HookEntry {
-                    matcher: matcher.clone(),
-                    hook_type: str_field(hook, "type").unwrap_or_else(|| "command".to_string()),
-                    // `prompt`-type hooks carry their text under `prompt` instead of `command`.
-                    command: str_field(hook, "command")
-                        .or_else(|| str_field(hook, "prompt"))
-                        .unwrap_or_default(),
-                    timeout: hook.get("timeout").and_then(Value::as_f64),
-                    origin: settings.origin_in(
+                entries.push(HookEntry::from_handler(
+                    hook,
+                    matcher.clone(),
+                    settings.origin_in(
                         file,
                         pointer_locator(&["hooks", event, &i_s, "hooks", &j_s]),
                     ),
-                    trust_entry_present: None,
-                });
+                    None,
+                ));
             }
         }
         if !entries.is_empty() {

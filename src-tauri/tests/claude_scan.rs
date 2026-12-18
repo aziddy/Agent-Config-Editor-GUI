@@ -515,6 +515,8 @@ fn hooks_are_flattened_with_json_pointers() {
     assert_eq!(pre.entries[0].hook_type, "command");
     assert_eq!(pre.entries[0].command, "echo pre-bash");
     assert_eq!(pre.entries[0].timeout, Some(30.0));
+    assert_eq!(pre.entries[0].run_async, Some(false));
+    assert_eq!(pre.entries[0].extra["if"], "Bash(git *)");
     assert_eq!(pre.entries[0].origin.file, user_settings);
     assert_eq!(
         pre.entries[0].origin.locator,
@@ -524,6 +526,7 @@ fn hooks_are_flattened_with_json_pointers() {
     assert_eq!(pre.entries[1].matcher.as_deref(), Some(""));
     assert_eq!(pre.entries[1].command, "echo pre-any");
     assert_eq!(pre.entries[1].timeout, None);
+    assert_eq!(pre.entries[1].run_async, None);
     assert_eq!(
         pre.entries[1].origin.locator,
         pointer("/hooks/PreToolUse/1/hooks/0")
