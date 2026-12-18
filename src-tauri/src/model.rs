@@ -583,6 +583,8 @@ pub struct CodexSettings {
     pub provider_names: Vec<String>,
     pub permission_profiles: Vec<String>,
     pub named_permissions: bool,
+    /// A fresh home can default to v2 when the memory feature is enabled.
+    pub legacy_memory_store_absent: bool,
     pub unsupported_paths: Vec<Vec<String>>,
 }
 

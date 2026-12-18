@@ -209,6 +209,96 @@ fn expanded_settings_round_trip_without_defaults_or_unrelated_changes() {
 }
 
 #[test]
+fn memory_store_detection_does_not_add_overrides_or_create_directories() {
+    let (_temp, homes) = setup(ORIGINAL);
+    let dir = homes.codex_home.join("memories");
+    let fresh = settings::read(&homes).unwrap();
+    assert!(fresh.legacy_memory_store_absent);
+    assert!(!dir.exists());
+    fs::create_dir(&dir).unwrap();
+    let existing = settings::read(&homes).unwrap();
+    assert!(!existing.legacy_memory_store_absent);
+    assert_eq!(fresh.values, existing.values);
+    assert_eq!(fresh.hash, existing.hash);
+}
+
+#[test]
+fn cli_settings_round_trip_nested_tables_and_reset_individual_leaves() {
+    let source = format!("{ORIGINAL}\n[tools.web_search]\ncontext_size = 'low' # keep size comment\n[tools.web_search.location]\ncity = 'keep location'\n\n[tui]\nrendering = {{ math = true, lists = false }} # keep style\n");
+    let (_temp, homes) = setup(&source);
+    let changes = [
+        change(&["model_post_turn_compact_threshold_percent"], json!(0)),
+        change(&["compact_prompt"], json!("Summarize\ncurrent work")),
+        change(&["background_terminal_max_timeout"], json!(12000)),
+        change(&["thread_unload_delay_secs"], json!(0)),
+        change(&["mcp_optional_startup_grace_ms"], json!(0)),
+        change(&["check_for_update_on_startup"], json!(false)),
+        change(&["goals", "max_goal_token_budget"], json!(12345)),
+        change(&["model_reasoning_effort"], json!("persistent")),
+        change(&["service_tier"], json!("priority")),
+        change(&["skills", "bundled", "enabled"], json!(false)),
+        change(&["skills", "include_instructions"], json!(true)),
+        change(&["tools", "web_search", "context_size"], json!("high")),
+        change(
+            &["tools", "web_search", "allowed_domains"],
+            json!(["example.org"]),
+        ),
+        change(
+            &["sandbox_workspace_write", "exclude_slash_tmp"],
+            json!(true),
+        ),
+        change(&["memories", "version"], json!("v2")),
+        change(
+            &["memories", "consolidation_service_tier"],
+            json!("default"),
+        ),
+        change(&["tui", "rendering", "math"], json!(false)),
+        change(&["tui", "rendering", "mermaid"], json!(true)),
+        change(&["tui", "terminal_title"], json!([])),
+        change(&["tui", "max_conversation_width"], json!(65535)),
+        change(&["tui", "copy_on_select"], json!("never")),
+    ];
+    let plan = preview(&homes, &changes);
+    let text = plan.new_text.as_deref().unwrap();
+    assert!(text.contains("context_size = \"high\" # keep size comment"));
+    assert!(text.contains("city = 'keep location'"));
+    assert!(text.contains("# keep style"));
+    assert!(text.contains("model = 'custom-model' # retain inline comment"));
+    assert!(!text.contains("model_context_window"));
+    assert_eq!(
+        fs::read_to_string(homes.codex_home.join("config.toml")).unwrap(),
+        source
+    );
+    apply_plan(&homes, &plan);
+    let data = settings::read(&homes).unwrap();
+    assert!(data.unsupported_paths.is_empty());
+    let projected = Value::Object(data.values);
+    for entry in &changes {
+        let actual = entry.path.iter().fold(&projected, |value, key| &value[key]);
+        assert_eq!(Some(actual), entry.value.as_ref());
+    }
+    assert_eq!(projected["tui"]["rendering"]["lists"], false);
+    assert!(preview(&homes, &changes).unified_diff.is_empty());
+    let reset = preview(
+        &homes,
+        &[
+            change(&["tools", "web_search", "allowed_domains"], Value::Null),
+            change(&["tui", "rendering", "math"], Value::Null),
+        ],
+    );
+    apply_plan(&homes, &reset);
+    let values = settings::read(&homes).unwrap().values;
+    assert_eq!(
+        values["tools"]["web_search"],
+        json!({"context_size": "high"})
+    );
+    assert_eq!(
+        values["tui"]["rendering"],
+        json!({"lists":false,"mermaid":true})
+    );
+}
+
+#[test]
 fn invalid_numeric_limits_and_empty_lists_are_rejected_without_writes() {
     let (_temp, homes) = setup(ORIGINAL);
     for edit in [
@@ -224,6 +314,23 @@ fn invalid_numeric_limits_and_empty_lists_are_rejected_without_writes() {
             json!(101),
         ),
         change(&["skills", "max_context_tokens"], json!(10001)),
+        change(&["memories", "max_rollouts_per_startup"], json!(0)),
+        change(
+            &["memories", "max_raw_memories_for_consolidation"],
+            json!(0),
+        ),
+        change(&["memories", "version"], json!("v3")),
+        change(&["model_post_turn_compact_threshold_percent"], json!(101)),
+        change(&["model_post_turn_compact_threshold_percent"], json!(-1)),
+        change(&["goals", "max_goal_token_budget"], json!(0)),
+        change(&["mcp_optional_startup_grace_ms"], json!(-1)),
+        change(&["thread_unload_delay_secs"], json!(1.25)),
+        change(&["tui", "max_conversation_width"], json!(19)),
+        change(&["tui", "max_conversation_width"], json!(65536)),
+        change(&["tui", "copy_on_select"], json!("sometimes")),
+        change(&["tools", "web_search", "allowed_domains"], json!([" "])),
+        change(&["tools", "web_search", "context_size"], json!("unknown")),
+        change(&["tools", "web_search", "location"], json!({"city":"new"})),
         change(&["project_doc_fallback_filenames"], json!([""])),
         change(&["tui", "notifications"], json!([" "])),
     ] {

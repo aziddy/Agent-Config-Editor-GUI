@@ -77,6 +77,7 @@ function view({
     providerNames: ["custom.provider"],
     permissionProfiles: ["team"],
     namedPermissions: named,
+    legacyMemoryStoreAbsent: true,
     unsupportedPaths: [...(custom ? [["approval_policy"]] : []), ...unsupportedPaths],
   };
   const snapshot: Snapshot = {
@@ -169,7 +170,7 @@ function view({
 }
 
 async function model() {
-  return (await screen.findByRole("textbox", { name: "Model" })) as HTMLInputElement;
+  return (await screen.findByRole("combobox", { name: "Model" })) as HTMLInputElement;
 }
 function saveButton() {
   return screen.getByRole("button", { name: "Save…" }) as HTMLButtonElement;
@@ -201,7 +202,8 @@ it("shows the expanded cards and unset options without writing defaults", async 
     expect(screen.getByRole("heading", { name })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Codex Config" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Codex Settings" }).getAttribute("aria-current")).toBe("page");
-  expect(screen.queryByPlaceholderText(/Search/)).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Search Codex settings" })).toBeTruthy();
+  expect(screen.getByText(/CLI defaults · 0.178.0–0.179.0/)).toBeTruthy();
   expect(saveButton().disabled).toBe(true);
   expect((screen.getByRole("combobox", { name: "Persisted goals" }) as HTMLSelectElement).value).toBe("");
   expect((screen.getByRole("textbox", { name: "Concurrent subagents" }) as HTMLInputElement).value).toBe("");
@@ -209,6 +211,110 @@ it("shows the expanded cards and unset options without writing defaults", async 
   expect(invoke.mock.calls.every(([op]) => !op.startsWith("preview_") && op !== "apply_write_plan")).toBe(
     true,
   );
+});
+
+it("keeps defaults visible beside overrides and recalculates suggestions without adding changes", async () => {
+  view({
+    values: {
+      model: "gpt-6.3-astra",
+      model_reasoning_effort: "max",
+      plan_mode_reasoning_effort: "max",
+      sandbox_mode: "danger-full-access",
+    },
+  });
+  const input = await model();
+  const suggestions = (name: string) =>
+    Array.from((screen.getByLabelText(name) as HTMLInputElement).list!.options, (option) => option.value);
+  expect(suggestions("Reasoning effort")).toContain("persistent");
+  expect(suggestions("Provider")).toEqual(
+    expect.arrayContaining(["gcp", "amazon-bedrock-runtime", "custom.provider"]),
+  );
+  expect(suggestions("Service tier")).toEqual(
+    expect.arrayContaining(["default", "priority", "fast", "flex", "ultrafast"]),
+  );
+  expect(
+    screen.getByRole("combobox", { name: "Reasoning effort", description: /Default · low/ }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("combobox", { name: "Plan-mode effort", description: /Default · medium/ }),
+  ).toBeTruthy();
+  expect(screen.getByLabelText("Context window (tokens)").getAttribute("placeholder")).toBe(
+    "Default · 272,000",
+  );
+  expect(screen.getByText(/872,000 tokens/)).toBeTruthy();
+  expect((screen.getByLabelText("Web search") as HTMLSelectElement).selectedOptions[0]?.text).toBe(
+    "Default · live",
+  );
+  expect(saveButton().disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Choose Model"), { target: { value: "gpt-6.2-sol" } });
+  expect(input.value).toBe("gpt-6.2-sol");
+  expect(suggestions("Reasoning effort")).not.toContain("persistent");
+  expect(screen.getByLabelText("Context window (tokens)").getAttribute("placeholder")).toBe(
+    "Default · 500,000",
+  );
+  expect(screen.getByLabelText("Auto-compaction threshold (tokens)").getAttribute("placeholder")).toBe(
+    "Default · 450,000",
+  );
+  fireEvent.click(saveButton());
+  await dialog();
+  expect(invoke).toHaveBeenLastCalledWith("preview_save_codex_settings", {
+    baseHash: "original",
+    changes: [{ path: ["model"], value: "gpt-6.2-sol" }],
+  });
+});
+
+it("searches collapsed TOML paths and keeps zero, false, empty and pending resets in the override view", async () => {
+  view({ values: { tui: { rendering: { math: false }, status_line: [] }, history: { max_bytes: 0 } } });
+  await model();
+  expect(screen.queryByLabelText("Render math")).toBeNull();
+  const search = screen.getByLabelText("Search Codex settings");
+  fireEvent.change(search, { target: { value: "TUI.rendering.math" } });
+  expect((screen.getByLabelText("Render math") as HTMLSelectElement).value).toBe("false");
+  expect(screen.queryByLabelText("Model")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Overrides only" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(screen.getByLabelText("History size limit (bytes)")).toBeTruthy();
+  expect(screen.getByLabelText("Status-line items")).toBeTruthy();
+  expect(screen.getByText("Empty list")).toBeTruthy();
+  expect(screen.queryByLabelText("Subagent tools")).toBeNull();
+  expect(saveButton().disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText("Reset Render math to default"));
+  expect(screen.getByText(/Override will be removed/)).toBeTruthy();
+  fireEvent.change(search, { target: { value: "no_result" } });
+  expect(screen.getByText("No matching settings")).toBeTruthy();
+  fireEvent.click(screen.getByText("Clear filters"));
+  fireEvent.click(saveButton());
+  await dialog();
+  expect(invoke).toHaveBeenLastCalledWith("preview_save_codex_settings", {
+    baseHash: "original",
+    changes: [{ path: ["tui", "rendering", "math"], value: null }],
+  });
+});
+
+it("edits advanced controls across searches and blocks hidden invalid drafts", async () => {
+  view();
+  await model();
+  fireEvent.click(screen.getByRole("button", { name: "Advanced Permissions & web" }));
+  fireEvent.change(screen.getByLabelText("Search context size"), { target: { value: "high" } });
+  const search = screen.getByLabelText("Search Codex settings");
+  fireEvent.change(search, { target: { value: "post-turn" } });
+  fireEvent.change(screen.getByLabelText("Post-turn compaction (%)"), { target: { value: "101" } });
+  fireEvent.change(search, { target: { value: "thread_unload_delay_secs" } });
+  expect(saveButton().disabled).toBe(true);
+  expect(screen.getByText(/Fix invalid settings/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Unload idle threads (seconds)"), { target: { value: "0" } });
+  fireEvent.keyDown(search, { key: "Escape" });
+  fireEvent.change(screen.getByLabelText("Post-turn compaction (%)"), { target: { value: "80" } });
+  fireEvent.click(saveButton());
+  await dialog();
+  expect(invoke).toHaveBeenLastCalledWith("preview_save_codex_settings", {
+    baseHash: "original",
+    changes: [
+      { path: ["tools", "web_search", "context_size"], value: "high" },
+      { path: ["model_post_turn_compact_threshold_percent"], value: 80 },
+      { path: ["thread_unload_delay_secs"], value: 0 },
+    ],
+  });
 });
 
 it("reviews a batch of new settings with numeric, boolean, and default-removal values intact", async () => {
@@ -390,7 +496,9 @@ it("refreshes through the shared file query and protects drafts from external wr
   expect(saveButton().disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Reload" }));
   await waitFor(() =>
-    expect((screen.getByRole("textbox", { name: "Model" }) as HTMLInputElement).value).toBe("external-model"),
+    expect((screen.getByRole("combobox", { name: "Model" }) as HTMLInputElement).value).toBe(
+      "external-model",
+    ),
   );
   expect(saveButton().disabled).toBe(true);
 });
@@ -439,7 +547,7 @@ it("leaves custom TOML values in the raw view while allowing other form fields",
 it("offers the TOML editor when the settings file fails to parse", async () => {
   view({ failRead: true });
   expect((await screen.findByRole("alert")).textContent).toContain("Invalid TOML");
-  expect(screen.queryByRole("textbox", { name: "Model" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open TOML" }));
   await screen.findByRole("textbox", { name: "File text" });
   expect(invoke.mock.calls.every(([op]) => !op.startsWith("preview_") && op !== "apply_write_plan")).toBe(
