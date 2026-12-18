@@ -55,29 +55,18 @@ pub fn scan(ctx: &ScanCtx<'_>, config: &CodexConfig, out: &mut ScanOut) {
                 continue;
             };
             for (j, hook) in hooks.iter().enumerate() {
-                let hook_type = hook
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("command")
-                    .to_string();
-                let command = match hook.get("command").and_then(Value::as_str) {
-                    Some(c) => c.to_string(),
-                    // `mcp_tool` hooks (seen in plugin manifests) carry `server` + `tool` instead.
-                    None => match (
-                        hook.get("server").and_then(Value::as_str),
-                        hook.get("tool").and_then(Value::as_str),
-                    ) {
-                        (Some(server), Some(tool)) => format!("mcp:{server}/{tool}"),
-                        _ => String::new(),
-                    },
+                let Some(hook) = hook.as_object() else {
+                    out.warn(
+                        Some(&path),
+                        format!("{prefix}/{event}/{i}/hooks/{j} should be an object"),
+                    );
+                    continue;
                 };
                 let trust_key = format!("{path_str}:{}:{i}:{j}", snake_case(event));
-                entries.push(HookEntry {
-                    matcher: matcher.clone(),
-                    hook_type,
-                    command,
-                    timeout: hook.get("timeout").and_then(Value::as_f64),
-                    origin: Origin {
+                entries.push(HookEntry::from_handler(
+                    hook,
+                    matcher.clone(),
+                    Origin {
                         agent: Agent::Codex,
                         scope: Scope::User,
                         file: path_str.clone(),
@@ -88,8 +77,8 @@ pub fn scan(ctx: &ScanCtx<'_>, config: &CodexConfig, out: &mut ScanOut) {
                             ),
                         },
                     },
-                    trust_entry_present: Some(config.hook_trust_keys.contains(&trust_key)),
-                });
+                    Some(config.hook_trust_keys.contains(&trust_key)),
+                ));
             }
         }
         out.hooks.push(HookEvent {

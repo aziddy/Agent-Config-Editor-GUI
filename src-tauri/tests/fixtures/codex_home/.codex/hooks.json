@@ -4,7 +4,9 @@
       {
         "hooks" : [
           {
+            "async" : true,
             "command" : "\/hooks\/pre-tool-use.sh",
+            "statusMessage" : "Checking tool",
             "timeout" : 5,
             "type" : "command"
           }

@@ -1,5 +1,6 @@
-import { isSecretKey, maskValue } from "./mask";
-import type { AutomationRun, JsonValue, RunConversationItem } from "./types";
+import type { AutomationRun, RunConversationItem } from "./types";
+
+export { maskJson as maskActivityDetails } from "./mask";
 
 export function mergeRuns(previous: AutomationRun[], incoming: AutomationRun[]): AutomationRun[] {
   const runs = new Map(previous.map((run) => [run.threadId, run]));
@@ -24,17 +25,4 @@ export function reviewStatus(status: string): string {
       status
     ] ?? status
   );
-}
-
-export function maskActivityDetails(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map(maskActivityDetails);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, child]) => [
-        key,
-        isSecretKey(key) && child !== null ? maskValue(String(child)) : maskActivityDetails(child),
-      ]),
-    );
-  }
-  return value;
 }
