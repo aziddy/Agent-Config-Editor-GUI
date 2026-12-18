@@ -449,6 +449,144 @@ export interface AppError {
   path?: string;
 }
 
+// ---------------------------------------------------------------------------
+// Load map: what an agent would load when started in one folder
+// ---------------------------------------------------------------------------
+
+/** Where a source lives: the user's home, the project's folders, or the agent itself. */
+export type LoadScope = "global" | "repo" | "builtIn";
+
+export type LoadSourceKind = "sent" | "replaced" | "skipped" | "offPath" | "onDemand" | "untrusted";
+
+export type LoadStatus =
+  | "listed"
+  | "on"
+  | "active"
+  | "sent"
+  | "byName"
+  | "onDemand"
+  | "replaced"
+  | "notInstalled"
+  | "needsApproval"
+  | "offByName"
+  | "offByPath"
+  | "off"
+  | "paused"
+  | "skipped"
+  | "untrusted"
+  | "offPath";
+
+export type LoadCombine = "replaced" | "perKey" | "combined" | "alongside" | "used";
+
+export type LoadRole = "developer" | "user" | "system" | "context" | "session";
+
+export interface LoadCombineNote {
+  rule: LoadCombine;
+  text: string;
+}
+
+export interface LoadHeading {
+  level: number;
+  text: string;
+}
+
+export interface LoadKey {
+  key: string;
+  /** Display summary. Values of secret-looking keys are never included. */
+  value: string;
+}
+
+export type LoadDetail =
+  | {
+      type: "outline";
+      label: string;
+      path: string;
+      bytes: number;
+      lines: number;
+      headings: LoadHeading[];
+      moreHeadings: number;
+      imports: string[];
+    }
+  | { type: "text"; label: string; text: string; truncated: boolean }
+  | { type: "keys"; label: string; keys: LoadKey[] };
+
+export interface LoadSource {
+  id: string;
+  title: string;
+  sub: string;
+  scope: LoadScope;
+  kind: LoadSourceKind;
+  why: string;
+  combine: LoadCombineNote | null;
+  path: string | null;
+  detail: LoadDetail[];
+}
+
+export interface LoadBudget {
+  limit: number;
+  parts: number[];
+}
+
+export interface LoadGroup {
+  id: string;
+  title: string;
+  sub: string;
+  why: string;
+  extra: string | null;
+  budget: LoadBudget | null;
+  sources: LoadSource[];
+}
+
+export interface LoadBand {
+  label: string;
+  role: LoadRole;
+  groups: LoadGroup[];
+}
+
+export interface LoadItem {
+  id: string;
+  kind: EntityKind;
+  name: string;
+  description: string | null;
+  scope: LoadScope;
+  status: LoadStatus;
+  why: string;
+  path: string | null;
+  /** The source card this item comes from. */
+  sourceId: string | null;
+  /** Id of the same entity in the snapshot, when it has one. */
+  entityId: string | null;
+  detail: LoadDetail[];
+}
+
+export interface LoadWarning {
+  title: string;
+  body: string;
+}
+
+export interface LoadStartDir {
+  path: string;
+  label: string;
+}
+
+export interface LoadMap {
+  agent: Agent;
+  startDir: string;
+  /** The project root the agent resolves for `startDir`. */
+  projectRoot: string;
+  projectName: string;
+  /** Codex only: true trusted, false marked untrusted, null no entry. */
+  trusted: boolean | null;
+  bands: LoadBand[];
+  items: LoadItem[];
+  warnings: LoadWarning[];
+  summary: string;
+  notes: string[];
+  startDirs: LoadStartDir[];
+  startDirsTruncated: boolean;
+  defaultSource: string | null;
+}
+
 export function isAppError(value: unknown): value is AppError {
   return (
     typeof value === "object" &&

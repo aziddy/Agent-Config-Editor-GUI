@@ -654,7 +654,7 @@ fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
-fn pruned(name: &str) -> bool {
+pub(crate) fn pruned(name: &str) -> bool {
     matches!(
         name,
         ".git"
@@ -687,7 +687,7 @@ fn project_scope(homes: &Homes, root: &str) -> Scope {
     }
 }
 
-fn encoded_project(path: &Path) -> String {
+pub(crate) fn encoded_project(path: &Path) -> String {
     fsutil::display(path)
         .chars()
         .map(|character| {
@@ -701,7 +701,7 @@ fn encoded_project(path: &Path) -> String {
 }
 
 /// Verify shared worktree ownership from Git's on-disk metadata, without starting Git.
-fn repository_root(root: &Path) -> PathBuf {
+pub(crate) fn repository_root(root: &Path) -> PathBuf {
     for directory in root.ancestors() {
         let marker = directory.join(".git");
         if marker.is_dir() {

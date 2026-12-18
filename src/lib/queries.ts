@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { rpc } from "./rpc";
-import type { AppSettings } from "./types";
+import type { Agent, AppSettings } from "./types";
 
 export const queryKeys = {
   snapshot: ["snapshot"] as const,
@@ -9,6 +9,8 @@ export const queryKeys = {
   codexSettings: (path: string) => ["file", path, "codexSettings"] as const,
   dir: (path: string) => ["dir", path] as const,
   backups: (path: string) => ["backups", path] as const,
+  loadMaps: ["loadMap"] as const,
+  loadMap: (agent: Agent, startDir: string) => ["loadMap", agent, startDir] as const,
 };
 
 export function useSnapshot() {
@@ -58,5 +60,16 @@ export function useDirListing(path: string | null) {
     queryKey: queryKeys.dir(path ?? ""),
     queryFn: () => rpc("list_dir", { path: path ?? "" }),
     enabled: path !== null,
+  });
+}
+
+/** What `agent` would load when started in `startDir`. Recomputed when config files change. */
+export function useLoadMap(agent: Agent, startDir: string | null) {
+  return useQuery({
+    queryKey: queryKeys.loadMap(agent, startDir ?? ""),
+    queryFn: () => rpc("load_map", { agent, startDir: startDir ?? "" }),
+    enabled: startDir !== null,
+    staleTime: 5_000,
+    placeholderData: (previous) => previous,
   });
 }

@@ -4,6 +4,7 @@ pub mod codex;
 pub mod commands;
 pub mod error;
 pub mod fsutil;
+pub mod loadmap;
 pub mod markdown;
 pub mod memories;
 pub mod model;
@@ -87,6 +88,7 @@ pub fn run() {
             commands::list_automation_runs,
             commands::get_automation_run,
             commands::get_automation_run_activity,
+            commands::load_map,
             commands::get_file_text,
             commands::get_codex_settings,
             commands::preview_save_codex_settings,

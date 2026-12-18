@@ -22,7 +22,7 @@ pub const SYSTEM_DIR: &str = ".system";
 pub const SYSTEM_MARKER: &str = ".codex-system-skills.marker";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SkillSource {
+pub(crate) enum SkillSource {
     Codex,
     Shared,
     SharedInstallerManaged,
@@ -138,7 +138,7 @@ fn read_skill_lock(agents_dir: &Path, out: &mut ScanOut) -> HashSet<String> {
 }
 
 /// Build a [`Skill`] from one `SKILL.md`. Read failures are warnings and yield `None`.
-pub(super) fn read_skill(
+pub(crate) fn read_skill(
     config: &CodexConfig,
     skill_md: &Path,
     scope: Scope,

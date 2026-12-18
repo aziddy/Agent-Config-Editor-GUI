@@ -9,12 +9,20 @@ import { useUiStore } from "@/state/uiStore";
 
 const PAGE_TITLES = {
   projects: "Projects",
+  loadMap: "Load map",
   codexConfig: "Codex Config",
   codexSettings: "Codex Settings",
   settings: "Settings",
 };
 
-export function TopBar({ actions }: { actions?: React.ReactNode }) {
+export function TopBar({
+  actions,
+  controls,
+}: {
+  actions?: React.ReactNode;
+  /** Page controls shown after the title, such as pickers. */
+  controls?: React.ReactNode;
+}) {
   const nav = useUiStore((s) => s.nav);
   const search = useUiStore((s) => s.search);
   const setSearch = useUiStore((s) => s.setSearch);
@@ -27,7 +35,11 @@ export function TopBar({ actions }: { actions?: React.ReactNode }) {
   const qc = useQueryClient();
   const snapshot = useSnapshot();
   const isEntityKind =
-    nav !== "projects" && nav !== "settings" && nav !== "codexConfig" && nav !== "codexSettings";
+    nav !== "projects" &&
+    nav !== "loadMap" &&
+    nav !== "settings" &&
+    nav !== "codexConfig" &&
+    nav !== "codexSettings";
   const title = isEntityKind ? KIND_LABELS[nav].plural : PAGE_TITLES[nav];
   const sidebarLabel = sidebarCollapsed ? "Expand navigation" : "Collapse navigation";
   const listLabel = entityListCollapsed ? "Expand item list" : "Collapse item list";
@@ -76,6 +88,7 @@ export function TopBar({ actions }: { actions?: React.ReactNode }) {
           />
         </div>
       )}
+      {controls && <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{controls}</div>}
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {isEntityKind && nav !== "memory" && (
           <Button
@@ -98,7 +111,10 @@ export function TopBar({ actions }: { actions?: React.ReactNode }) {
           variant="ghost"
           size="sm"
           className="h-8 gap-1 px-2 text-xs xl:px-3"
-          onClick={() => void qc.invalidateQueries({ queryKey: queryKeys.snapshot })}
+          onClick={() => {
+            void qc.invalidateQueries({ queryKey: queryKeys.snapshot });
+            void qc.invalidateQueries({ queryKey: queryKeys.loadMaps });
+          }}
           disabled={snapshot.isFetching}
           title="Rescan configuration"
           aria-label="Rescan configuration"

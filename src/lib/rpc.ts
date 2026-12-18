@@ -14,6 +14,7 @@ import type {
   FileText,
   FrontmatterChange,
   JsonValue,
+  LoadMap,
   Scope,
   Snapshot,
   WritePlan,
@@ -78,6 +79,7 @@ export type AceRpc = {
     args: { id: string; threadId: string; itemId: string; cursor?: string | null };
     result: AutomationRunActivity;
   };
+  load_map: { args: { agent: Agent; startDir: string }; result: LoadMap };
   get_file_text: { args: { path: string }; result: FileText };
   get_codex_settings: { args: Record<string, never>; result: CodexSettings };
   preview_save_codex_settings: {

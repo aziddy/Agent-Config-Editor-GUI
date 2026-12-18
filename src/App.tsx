@@ -8,6 +8,7 @@ import { useAppSettings, useSnapshot } from "@/lib/queries";
 import { CodexConfigScreen } from "@/screens/CodexConfigScreen";
 import { CodexSettingsScreen } from "@/screens/CodexSettingsScreen";
 import { EntityScreen } from "@/screens/EntityScreen";
+import { LoadMapScreen } from "@/screens/LoadMapScreen";
 import { ProjectsScreen } from "@/screens/ProjectsScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { useUiStore } from "@/state/uiStore";
@@ -41,6 +42,8 @@ export function App() {
           <div className="p-6 text-sm text-destructive">{describeError(snapshot.error)}</div>
         ) : nav === "projects" ? (
           <ProjectsScreen />
+        ) : nav === "loadMap" ? (
+          <LoadMapScreen />
         ) : nav === "codexConfig" ? (
           <CodexConfigScreen />
         ) : nav === "codexSettings" ? (

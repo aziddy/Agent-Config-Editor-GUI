@@ -8,9 +8,10 @@ Agent Config Editor is a Tauri 2 desktop app (macOS first, Linux second) that li
   - `src/lib/types.ts` mirrors `src-tauri/src/model.rs` by hand; `src/lib/rpc.ts` is the typed map of every Tauri command.
   - `src/lib/entities.ts` — selectors, filtering and duplicate collapsing. `src/lib/frontmatter.ts`, `src/lib/rrule.ts`, `src/lib/mask.ts` — pure helpers with colocated `*.test.ts`.
   - `src/components/` — shell (Sidebar, TopBar, EntityList, DetailPane), combined FileEditor/FileTree, RawFileEditor, DiffDialog. `src/components/ui/` — shadcn-style primitives.
-  - `src/forms/` — McpServerForm, FrontmatterForm, AutomationForm, ScheduleBuilder. `src/screens/` — EntityScreen, ProjectsScreen, SettingsScreen, NewDialogs, `detail/*` per-kind overviews.
+  - `src/forms/` — McpServerForm, FrontmatterForm, AutomationForm, ScheduleBuilder. `src/screens/` — EntityScreen, ProjectsScreen, LoadMapScreen (`loadmap/*` flow, Why panel and list; helpers in `src/lib/loadMap.ts`), SettingsScreen, NewDialogs, `detail/*` per-kind overviews.
 - `src-tauri/` — Rust backend. The webview never touches the filesystem; everything goes through commands in `src-tauri/src/commands.rs`.
   - `model.rs` unified data model · `scan.rs` snapshot assembly + dedupe · `claude/` and `codex/` readers · `markdown/frontmatter.rs` lenient frontmatter parser.
+  - `loadmap/` read-only load map: what Codex (`codex.rs`) or Claude Code (`claude.rs`) would load when started in a folder, and why. Each file's header lists the rules it reproduces; `tests/load_map.rs` covers them with temp homes.
   - `writeplan.rs` two-phase writes (preview → apply) with lossless JSON/TOML/frontmatter mutations · `actions.rs` maps UI requests to plans · `fsutil.rs` homes, atomic writes, backups · `watcher.rs` debounced file watching · `settings.rs` app settings.
   - `tests/fixtures/{claude_home,codex_home}` miniature homes reproducing every on-disk trap; `tests/*_scan.rs` integration tests.
 

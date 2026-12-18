@@ -8,10 +8,11 @@ use crate::fsutil::{self, display, read_text_with_meta};
 use crate::model::{
     Agent, AppSettings, ApplyResult, AutomationRunActivity, AutomationRunConversation,
     AutomationRunPage, BackupInfo, CodexMcpRuntime, CodexSettingChange, CodexSettings,
-    CodexSkillInvocation, DirEntryInfo, FileText, FrontmatterChange, Scope, Snapshot, WritePlan,
+    CodexSkillInvocation, DirEntryInfo, FileText, FrontmatterChange, LoadMap, Scope, Snapshot,
+    WritePlan,
 };
 use crate::writeplan::{self, ApplyCtx};
-use crate::{claude, codex, scan, settings, AppState};
+use crate::{claude, codex, loadmap, scan, settings, AppState};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -94,6 +95,29 @@ pub async fn scan_all(state: State<'_, AppState>) -> AppResult<Snapshot> {
     }
     snapshot.skills.extend_from_slice(bundled);
     Ok(snapshot)
+}
+
+/// What `agent` would load when started in `start_dir`, and why. Read-only.
+#[tauri::command]
+pub async fn load_map(
+    state: State<'_, AppState>,
+    agent: Agent,
+    start_dir: String,
+) -> AppResult<LoadMap> {
+    let settings = settings_of(&state)?;
+    let homes = state.homes.clone();
+    // Built-in Claude skills are known only once the first scan has asked the CLI for them.
+    let bundled = state
+        .claude_bundled_skills
+        .get()
+        .cloned()
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let start = homes.expand_tilde(&start_dir);
+        loadmap::compute(&homes, &settings, agent, &start, &bundled)
+    })
+    .await
+    .map_err(|_| AppError::conflict("The load map could not finish"))?
 }
 
 // ---------------------------------------------------------------------------
