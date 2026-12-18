@@ -58,6 +58,14 @@ open src-tauri/target/release/bundle/dmg
 
 The bundle is ad-hoc signed: right-click → Open on first launch.
 
+## Load map
+
+Open **Load map** in the sidebar to see what an agent would load if it started in a folder, and why. Pick a project, a start folder and **Codex** or **Claude Code**. Sources are on the left, what the model gets is on the right, in order. Purple cards come from your home folder, orange from the project, gray ship with the agent. Dashed cards are not sent: replaced by a closer file, skipped, off the path from the start folder, or in a project Codex does not trust.
+
+Click a card to see why it is or isn't sent, how it combines with the others, and what it holds. Skills, MCP servers, subagents, hooks and plugins are listed by name and status. Instruction files show their size and headings only; `developer_instructions` shows its text. Values of secret-looking keys are never shown. The list at the bottom groups everything like the sidebar and links each item back to its card.
+
+The map is worked out from the files on disk and never launches an agent. Codex follows the rules of Codex CLI 0.178: the project root, config layers, trust, the `AGENTS.md` chain with its 32 KiB budget, skills and subagent roles. Run `codex debug prompt-input` in the start folder to see the exact prompt. Claude Code follows its documentation for `CLAUDE.md`, imports, rules, auto memory, settings, skills and subagents. Three lookups are not documented, so the map assumes them and says so when one applies: `.mcp.json` and `.claude/commands` in a folder above the start folder are read like `.claude/skills`, and `.claude/rules` in a folder above it like `CLAUDE.md`. The text built into each agent can't be read from disk, so its size is not shown.
+
 ## How edits work
 
 **Codex Settings** edits your user-level `config.toml`. Search by label or TOML key, use **Overrides only** to review explicit settings, or expand **Advanced** within a card. Search includes collapsed settings. The picker beside a model, provider, reasoning effort or tier shows suggestions and the text box accepts custom values.

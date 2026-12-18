@@ -19,6 +19,7 @@ export function useConfigChangedListener() {
       const paths = event.payload.paths;
       void qc.invalidateQueries({ queryKey: queryKeys.snapshot });
       void qc.invalidateQueries({ queryKey: ["dir"] });
+      void qc.invalidateQueries({ queryKey: queryKeys.loadMaps });
       for (const p of paths) {
         void qc.invalidateQueries({ queryKey: queryKeys.file(p) });
         markExternallyChanged(p);

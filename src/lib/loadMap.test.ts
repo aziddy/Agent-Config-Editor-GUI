@@ -1,0 +1,97 @@
+import { expect, it } from "vitest";
+import {
+  groupedRows,
+  isLive,
+  itemsOf,
+  kindCounts,
+  matchesInventory,
+  owningRoot,
+  resolveSelection,
+  selectionId,
+  sourceBadge,
+  sourceKindLabel,
+  statusLabel,
+} from "./loadMap";
+import { harborMap } from "./loadMap.fixture";
+
+it("falls back to the map's default card, and past a hidden one", () => {
+  const map = harborMap();
+  expect(selectionId(resolveSelection(map, null, true))).toBe("di.layer.0");
+  expect(selectionId(resolveSelection(map, "no-such-card", true))).toBe("di.layer.0");
+  expect(selectionId(resolveSelection(map, "skills", true))).toBe("skills");
+  // A card that isn't sent can only be selected while those cards are shown.
+  expect(selectionId(resolveSelection(map, "di.user", true))).toBe("di.user");
+  expect(selectionId(resolveSelection(map, "di.user", false))).toBe("di.layer.0");
+});
+
+it("labels a card with its item count, else with what opening it shows", () => {
+  const map = harborMap();
+  const byId = (id: string) => resolveSelection(map, id, true)!.source!;
+  expect(sourceBadge(byId("skills.codex"), map.items)).toBe("3");
+  expect(sourceBadge(byId("di.layer.0"), map.items)).toBe("Text");
+  // One instruction file is shown as its outline, not as a count of one.
+  expect(sourceBadge(byId("docs.chain.0"), map.items)).toBe("Outline");
+  expect(sourceBadge(byId("di.user"), map.items)).toBe("");
+});
+
+it("collects a group's items from all of its cards", () => {
+  const map = harborMap();
+  const names = (id: string) => itemsOf(map, resolveSelection(map, id, true)!).map((item) => item.name);
+  expect(names("skills.repo.0")).toEqual(["anchor"]);
+  expect(names("skills")).toEqual(["zeta", "manual", "muted", "anchor"]);
+});
+
+it("groups items by category and status, in the sidebar's order", () => {
+  const map = harborMap();
+  const rows = groupedRows(map.items, "codex").map((row) => (row.type === "head" ? row.text : row.item.name));
+  expect(rows).toEqual([
+    "Skills · Listed · 2",
+    "anchor",
+    "zeta",
+    "Skills · Only by $name · 1",
+    "manual",
+    "Skills · Off by name · 1",
+    "muted",
+    "Hooks · On · 1",
+    "Stop",
+    "Memories · Sent · 1",
+    "harbor/AGENTS.md",
+    "Memories · Not on path · 1",
+    "harbor/apps/api/AGENTS.md",
+  ]);
+});
+
+it("names by-name skills the way each agent calls them", () => {
+  expect(statusLabel("byName", "codex")).toBe("Only by $name");
+  expect(statusLabel("byName", "claude")).toBe("Only by /name");
+  expect(isLive("byName")).toBe(true);
+  expect(isLive("offPath")).toBe(false);
+  // Hooks and settings are not sent, so their cards say they apply.
+  expect(sourceKindLabel("sent", "session")).toBe("Applies");
+  expect(sourceKindLabel("sent", "developer")).toBe("Sent");
+});
+
+it("filters the list by scope and by whether an item takes effect", () => {
+  const map = harborMap();
+  expect(kindCounts(map.items, { scope: "all", showDims: true })).toMatchObject({
+    skill: 4,
+    hook: 1,
+    memory: 2,
+  });
+  expect(kindCounts(map.items, { scope: "all", showDims: false })).toMatchObject({ skill: 3, memory: 1 });
+  expect(kindCounts(map.items, { scope: "repo", showDims: true })).toMatchObject({
+    skill: 1,
+    hook: 0,
+    memory: 2,
+  });
+  const muted = map.items.find((item) => item.name === "muted")!;
+  expect(matchesInventory(muted, { scope: "global", showDims: false })).toBe(false);
+});
+
+it("finds the tracked project that holds a folder", () => {
+  const roots = ["/work/harbor", "/work/harbor/packages/kit", "/work/harbor-two/"];
+  expect(owningRoot(roots, "/work/harbor/apps/web")).toBe("/work/harbor");
+  expect(owningRoot(roots, "/work/harbor/packages/kit/src")).toBe("/work/harbor/packages/kit");
+  expect(owningRoot(roots, "/work/harbor-two")).toBe("/work/harbor-two");
+  expect(owningRoot(roots, "/work/harborside")).toBeNull();
+});

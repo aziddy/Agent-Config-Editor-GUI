@@ -8,9 +8,9 @@ import {
   type SkillFilters,
   sameSkillFilters,
 } from "@/lib/entities";
-import type { EntityKind, MemorySource } from "@/lib/types";
+import type { Agent, EntityKind, MemorySource } from "@/lib/types";
 
-export type NavKind = EntityKind | "projects" | "codexConfig" | "codexSettings" | "settings";
+export type NavKind = EntityKind | "projects" | "loadMap" | "codexConfig" | "codexSettings" | "settings";
 export type DetailTab = "overview" | "runs" | "editor";
 export type NavigationGuard = () => boolean | Promise<boolean>;
 
@@ -28,6 +28,10 @@ interface UiState {
   entityListCollapsed: boolean;
   editorTreeWidth: number;
   editorTreeCollapsed: boolean;
+  /** Load map target, kept here so it survives leaving the screen. */
+  loadMapAgent: Agent | null;
+  loadMapStart: string | null;
+  setLoadMapTarget: (target: { agent?: Agent; start?: string | null }) => void;
   navigationPending: boolean;
   navigationGuard: NavigationGuard | null;
   setNavigationGuard: (guard: NavigationGuard | null) => void;
@@ -78,6 +82,13 @@ export const useUiStore = create<UiState>((set, get) => ({
   entityListCollapsed: false,
   editorTreeWidth: 220,
   editorTreeCollapsed: false,
+  loadMapAgent: null,
+  loadMapStart: null,
+  setLoadMapTarget: ({ agent, start }) =>
+    set((s) => ({
+      loadMapAgent: agent ?? s.loadMapAgent,
+      loadMapStart: start === undefined ? s.loadMapStart : start,
+    })),
   navigationPending: false,
   navigationGuard: null,
   setNavigationGuard: (navigationGuard) => set({ navigationGuard }),
@@ -177,7 +188,11 @@ export const useUiStore = create<UiState>((set, get) => ({
         search: "",
         detailTab: "overview",
         entityListCollapsed:
-          nav !== "projects" && nav !== "settings" && nav !== "codexConfig" && nav !== "codexSettings"
+          nav !== "projects" &&
+          nav !== "loadMap" &&
+          nav !== "settings" &&
+          nav !== "codexConfig" &&
+          nav !== "codexSettings"
             ? false
             : s.entityListCollapsed,
       })),

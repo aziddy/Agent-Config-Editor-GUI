@@ -8,6 +8,7 @@ import {
   LockKeyhole,
   Package,
   Plug,
+  Route,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -199,6 +200,13 @@ export function Sidebar() {
           icon={FolderGit2}
           label="Projects"
           count={projectCount}
+          collapsed={collapsed}
+        />
+        <NavButton
+          active={nav === "loadMap"}
+          onClick={() => go("loadMap")}
+          icon={Route}
+          label="Load map"
           collapsed={collapsed}
         />
         <NavButton

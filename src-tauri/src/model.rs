@@ -732,3 +732,221 @@ pub struct DirEntryInfo {
     pub size: u64,
     pub mtime_ms: i64,
 }
+
+// ---------------------------------------------------------------------------
+// Load map: what an agent would load when started in one folder
+// ---------------------------------------------------------------------------
+
+/// Where a source lives: the user's home (`global`), the project's folders (`repo`), or the
+/// agent's own binary (`builtIn`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadScope {
+    Global,
+    Repo,
+    BuiltIn,
+}
+
+/// What happens to one source card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadSourceKind {
+    Sent,
+    Replaced,
+    Skipped,
+    OffPath,
+    OnDemand,
+    Untrusted,
+}
+
+/// What happens to one skill, server, subagent, hook, plugin, automation or instruction file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadStatus {
+    Listed,
+    On,
+    Active,
+    Sent,
+    /// Runs only when called by name (`$name` in Codex, `/name` in Claude Code).
+    ByName,
+    OnDemand,
+    Replaced,
+    NotInstalled,
+    NeedsApproval,
+    OffByName,
+    OffByPath,
+    Off,
+    Paused,
+    Skipped,
+    Untrusted,
+    OffPath,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadCombine {
+    Replaced,
+    PerKey,
+    Combined,
+    Alongside,
+    Used,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadRole {
+    Developer,
+    User,
+    System,
+    Context,
+    /// Takes effect around the session without being part of the prompt.
+    Session,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadCombineNote {
+    pub rule: LoadCombine,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadHeading {
+    pub level: u8,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadKey {
+    pub key: String,
+    /// Display summary. Values of secret-looking keys are never included.
+    pub value: String,
+}
+
+/// Contents shown when a card or row is opened.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum LoadDetail {
+    Outline {
+        label: String,
+        path: String,
+        bytes: u64,
+        lines: u64,
+        headings: Vec<LoadHeading>,
+        more_headings: u64,
+        imports: Vec<String>,
+    },
+    Text {
+        label: String,
+        text: String,
+        truncated: bool,
+    },
+    Keys {
+        label: String,
+        keys: Vec<LoadKey>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadSource {
+    pub id: String,
+    pub title: String,
+    pub sub: String,
+    pub scope: LoadScope,
+    pub kind: LoadSourceKind,
+    pub why: String,
+    pub combine: Option<LoadCombineNote>,
+    /// Absolute file or folder, when the source exists on disk.
+    pub path: Option<String>,
+    pub detail: Vec<LoadDetail>,
+}
+
+/// Bytes used by each file of a size-limited group, in load order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadBudget {
+    pub limit: u64,
+    pub parts: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadGroup {
+    pub id: String,
+    pub title: String,
+    pub sub: String,
+    pub why: String,
+    pub extra: Option<String>,
+    pub budget: Option<LoadBudget>,
+    pub sources: Vec<LoadSource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadBand {
+    pub label: String,
+    pub role: LoadRole,
+    pub groups: Vec<LoadGroup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadItem {
+    pub id: String,
+    pub kind: EntityKind,
+    pub name: String,
+    pub description: Option<String>,
+    pub scope: LoadScope,
+    pub status: LoadStatus,
+    pub why: String,
+    pub path: Option<String>,
+    /// The source card this item comes from.
+    pub source_id: Option<String>,
+    /// Id of the same entity in the snapshot, when it has one.
+    pub entity_id: Option<String>,
+    pub detail: Vec<LoadDetail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadWarning {
+    pub title: String,
+    pub body: String,
+}
+
+/// A folder inside the project where starting the agent would change what loads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadStartDir {
+    pub path: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadMap {
+    pub agent: Agent,
+    pub start_dir: String,
+    /// The project root the agent resolves for `start_dir`.
+    pub project_root: String,
+    pub project_name: String,
+    /// Codex only: `Some(true)` trusted, `Some(false)` marked untrusted, `None` no entry.
+    pub trusted: Option<bool>,
+    pub bands: Vec<LoadBand>,
+    pub items: Vec<LoadItem>,
+    pub warnings: Vec<LoadWarning>,
+    pub summary: String,
+    /// Limits of the simulation worth telling the reader.
+    pub notes: Vec<String>,
+    pub start_dirs: Vec<LoadStartDir>,
+    pub start_dirs_truncated: bool,
+    /// The source card to select first.
+    pub default_source: Option<String>,
+}
