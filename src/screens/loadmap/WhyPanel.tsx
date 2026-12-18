@@ -1,7 +1,10 @@
-import { TriangleAlert } from "lucide-react";
+import { ChevronRight, Columns2, TriangleAlert } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
 import { PathActions } from "@/components/PathActions";
+import { Button } from "@/components/ui/button";
 import {
   COMBINE,
+  comparison,
   groupedRows,
   itemsOf,
   type Selection,
@@ -9,10 +12,72 @@ import {
   sourceKindTone,
   visibleSources,
 } from "@/lib/loadMap";
-import type { LoadItem, LoadMap } from "@/lib/types";
+import type { LoadDetail, LoadItem, LoadMap, LoadSource } from "@/lib/types";
+import { cn } from "@/lib/utils";
 import { DetailBlocks, Kicker, Pill, ScopeChip, ScopeSwatch } from "./parts";
+import { SourceViewer } from "./SourceViewer";
 
-/** What a card holds: its outline, text or keys, then every skill, server and so on by status. */
+type SectionId = "why" | "combine" | "from" | "inside" | "warnings";
+
+/** A titled part of the panel that folds away. */
+function Section({
+  title,
+  aside,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  aside?: ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <section className="flex flex-col gap-2 border-b border-border/60 pb-3 last:border-b-0 last:pb-0">
+      <h3>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={onToggle}
+          className="flex w-full items-center gap-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={cn("h-3.5 w-3.5 text-muted-foreground transition-transform", open && "rotate-90")}
+          />
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            {title}
+          </span>
+          {aside !== undefined && <span className="ml-auto text-xs text-muted-foreground">{aside}</span>}
+        </button>
+      </h3>
+      {open && (
+        <div id={id} className="flex min-w-0 flex-col gap-2">
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The file each detail is read from, and the key that matters in it. One viewer per file. */
+function filesOf(source: LoadSource): { path: string; focusKey: string | null; details: LoadDetail[] }[] {
+  const files = new Map<string, { path: string; focusKey: string | null; details: LoadDetail[] }>();
+  for (const detail of source.detail) {
+    const path = detail.type === "outline" ? detail.path : source.path;
+    if (!path) continue;
+    const file = files.get(path) ?? { path, focusKey: null, details: [] };
+    if (detail.type === "text" && detail.key) file.focusKey = detail.key;
+    file.details.push(detail);
+    files.set(path, file);
+  }
+  return [...files.values()];
+}
+
+/** What a card holds: its file, then every skill, server and so on by status. */
 function Inside({
   map,
   selection,
@@ -22,171 +87,248 @@ function Inside({
   selection: Selection;
   onPickItem: (item: LoadItem) => void;
 }) {
-  const details = selection.source?.detail ?? [];
+  const source = selection.source;
+  const details = source?.detail ?? [];
+  const files = source ? filesOf(source) : [];
+  const loose = details.filter((detail) => !files.some((file) => file.details.includes(detail)));
   const all = itemsOf(map, selection);
-  // A card with its own outline or text already shows its one file; list only what else it holds.
+  // A card with its own file already shows it; list only what else it holds.
   const items = details.length > 0 ? all.filter((item) => item.kind !== "memory") : all;
-  if (details.length === 0 && items.length === 0) return null;
   const rows = groupedRows(items, map.agent);
-  const count =
-    items.length > 0
-      ? `${items.length.toLocaleString("en-US")} ${items.length === 1 ? "item" : "items"}`
-      : details[0]?.type === "outline"
-        ? "Outline"
-        : details[0]?.type === "text"
-          ? "Text"
-          : "Keys";
   return (
-    <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5">
-      <div className="flex items-baseline gap-2">
-        <Kicker>What’s inside</Kicker>
-        <span className="ml-auto text-xs text-muted-foreground">{count}</span>
-      </div>
-      <div className="flex max-h-[440px] flex-col overflow-auto rounded-md border px-2.5 pb-1.5">
-        <DetailBlocks details={details} />
-        {rows.map((row) =>
-          row.type === "head" ? (
-            <div
-              key={`h:${row.key}`}
-              className="sticky top-0 border-b border-border/60 bg-background pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
-            >
-              {row.text}
-            </div>
-          ) : (
-            <button
-              key={row.item.id}
-              type="button"
-              title="Show in the list below"
-              onClick={() => onPickItem(row.item)}
-              className="flex flex-col gap-px border-b border-border/60 py-[5px] text-left last:border-b-0 hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              <span className="flex items-center gap-1.5">
-                <ScopeSwatch scope={row.item.scope} />
-                <span className="min-w-0 flex-1 break-all font-mono text-xs font-semibold">
-                  {row.item.name}
+    <>
+      {source &&
+        files.map((file) => (
+          <SourceViewer
+            key={file.path}
+            path={file.path}
+            focusKey={file.focusKey}
+            tone={source.kind === "sent" ? "sent" : "dropped"}
+            fallback={
+              <div className="rounded-md border px-2.5">
+                <DetailBlocks details={file.details} />
+              </div>
+            }
+          />
+        ))}
+      {loose.length > 0 && (
+        <div className="rounded-md border px-2.5">
+          <DetailBlocks details={loose} />
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="flex max-h-[440px] flex-col overflow-auto rounded-md border px-2.5 pb-1.5">
+          {rows.map((row) =>
+            row.type === "head" ? (
+              <div
+                key={`h:${row.key}`}
+                className="sticky top-0 border-b border-border/60 bg-background pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+              >
+                {row.text}
+              </div>
+            ) : (
+              <button
+                key={row.item.id}
+                type="button"
+                title="Show in the list below"
+                onClick={() => onPickItem(row.item)}
+                className="flex flex-col gap-px border-b border-border/60 py-[5px] text-left last:border-b-0 hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <span className="flex items-center gap-1.5">
+                  <ScopeSwatch scope={row.item.scope} />
+                  <span className="min-w-0 flex-1 break-all font-mono text-xs font-semibold">
+                    {row.item.name}
+                  </span>
                 </span>
-              </span>
-              {row.item.description && (
-                <span className="line-clamp-2 pl-[18px] text-xs text-muted-foreground">
-                  {row.item.description}
-                </span>
-              )}
-            </button>
-          ),
-        )}
-      </div>
-    </div>
+                {row.item.description && (
+                  <span className="line-clamp-2 pl-[18px] text-xs text-muted-foreground">
+                    {row.item.description}
+                  </span>
+                )}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
-/** Why the selected card is or isn't sent, where it goes, and what it holds. */
+function insideCount(map: LoadMap, selection: Selection): string | null {
+  const details = selection.source?.detail ?? [];
+  const all = itemsOf(map, selection);
+  const items = details.length > 0 ? all.filter((item) => item.kind !== "memory") : all;
+  if (items.length > 0)
+    return `${items.length.toLocaleString("en-US")} ${items.length === 1 ? "item" : "items"}`;
+  if (details.length === 0) return null;
+  return details[0]?.type === "outline" ? "File" : details[0]?.type === "text" ? "Text" : "Keys";
+}
+
+/**
+ * Why the selected card is or isn't sent, where it goes, and what it holds. The header stays put
+ * while the sections scroll.
+ */
 export function WhyPanel({
   map,
   selection,
   showDims,
   onSelect,
   onPickItem,
+  onCompare,
+  headerAction,
 }: {
   map: LoadMap;
   selection: Selection | null;
   showDims: boolean;
   onSelect: (id: string) => void;
   onPickItem: (item: LoadItem) => void;
+  /** Open the comparison of a group's sent text with the value of source `leftId`. */
+  onCompare: (groupId: string, leftId: string) => void;
+  headerAction?: ReactNode;
 }) {
+  const [closed, setClosed] = useState<Partial<Record<SectionId, boolean>>>({});
+  const open = (id: SectionId) => !closed[id];
+  const toggle = (id: SectionId) => setClosed((current) => ({ ...current, [id]: !current[id] }));
+  const source = selection?.source ?? null;
+  const pair = selection ? comparison(selection.group) : null;
+  const compareLeft =
+    pair && source
+      ? source.kind === "sent"
+        ? pair.sent.source.id === source.id
+          ? pair.others[0]?.source.id
+          : undefined
+        : pair.others.find((other) => other.source.id === source.id)?.source.id
+      : undefined;
+  const count = selection ? insideCount(map, selection) : null;
+
   return (
-    <aside aria-label="Why" className="flex min-w-0 flex-col gap-4">
-      {selection && (
-        <div className="flex flex-col gap-2.5 rounded-lg border border-zinc-300 p-3.5 dark:border-zinc-700">
+    <aside aria-label="Why" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <header className="flex shrink-0 flex-col gap-1.5 border-b bg-background px-4 pb-3 pt-3">
+        <div className="flex items-center gap-1.5">
           <Kicker>Why · selected</Kicker>
-          {selection.source ? (
+          {source && (
             <>
-              <div className="break-all font-mono text-[13px] font-semibold">{selection.source.title}</div>
-              <div className="flex flex-wrap gap-1.5">
-                <ScopeChip scope={selection.source.scope} />
-                <Pill tone={sourceKindTone(selection.source.kind)}>
-                  {sourceKindLabel(selection.source.kind, selection.band.role)}
-                </Pill>
-              </div>
-              <div className="text-xs text-muted-foreground">{selection.source.sub}</div>
-              <p className="text-[13px]">{selection.source.why}</p>
-              {selection.source.path && (
-                <div className="flex flex-col gap-1">
-                  <span className="break-all font-mono text-xs text-muted-foreground">
-                    {selection.source.path}
-                  </span>
-                  <PathActions path={selection.source.path} />
-                </div>
-              )}
+              <ScopeChip scope={source.scope} />
+              <Pill tone={sourceKindTone(source.kind)}>
+                {sourceKindLabel(source.kind, selection?.band.role ?? "user")}
+              </Pill>
+            </>
+          )}
+          {selection && !source && <Pill tone="gray">{selection.band.label.split(" · ")[0]}</Pill>}
+          <span className="ml-auto flex items-center">{headerAction}</span>
+        </div>
+        {selection ? (
+          <div className={cn("break-all text-[13px] font-semibold", source && "font-mono")}>
+            {source ? source.title : selection.group.title}
+          </div>
+        ) : (
+          <div className="text-[13px] text-muted-foreground">Click a card in the flow.</div>
+        )}
+        {source?.path && (
+          <span className="break-all font-mono text-xs text-muted-foreground">{source.path}</span>
+        )}
+        {(source?.path || (selection && compareLeft)) && (
+          <div className="flex flex-wrap items-center gap-1">
+            <PathActions path={source?.path ?? null} />
+            {selection && compareLeft && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 text-xs"
+                title="Put what isn’t sent beside what is"
+                onClick={() => onCompare(selection.group.id, compareLeft)}
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                Compare
+              </Button>
+            )}
+          </div>
+        )}
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto px-4 py-3">
+        {selection && source && (
+          <>
+            <Section title="Why" open={open("why")} onToggle={() => toggle("why")}>
+              <div className="text-xs text-muted-foreground">{source.sub}</div>
+              <p className="text-[13px]">{source.why}</p>
               <button
                 type="button"
                 onClick={() => onSelect(selection.group.id)}
                 className="flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Kicker>{selection.source.kind === "sent" ? "Goes into" : "Would go into"}</Kicker>
+                <Kicker>{source.kind === "sent" ? "Goes into" : "Would go into"}</Kicker>
                 <span className="text-[13px] font-semibold">{selection.group.title}</span>
               </button>
-              {selection.source.combine && (
-                <div className="flex flex-col gap-1.5 border-t border-border/60 pt-2.5">
-                  <Kicker>How it combines</Kicker>
-                  <div className="flex items-start gap-2">
-                    <Pill tone={COMBINE[selection.source.combine.rule].tone}>
-                      {COMBINE[selection.source.combine.rule].label}
-                    </Pill>
-                    <span className="text-xs text-foreground/80">{selection.source.combine.text}</span>
-                  </div>
+            </Section>
+            {source.combine && (
+              <Section title="How it combines" open={open("combine")} onToggle={() => toggle("combine")}>
+                <div className="flex items-start gap-2">
+                  <Pill tone={COMBINE[source.combine.rule].tone}>{COMBINE[source.combine.rule].label}</Pill>
+                  <span className="text-xs text-foreground/80">{source.combine.text}</span>
                 </div>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="text-[13px] font-semibold">{selection.group.title}</div>
-              <div className="flex flex-wrap gap-1.5">
-                <Pill tone="gray">{selection.band.label.split(" · ")[0]}</Pill>
-              </div>
+              </Section>
+            )}
+          </>
+        )}
+        {selection && !source && (
+          <>
+            <Section title="Why" open={open("why")} onToggle={() => toggle("why")}>
               <div className="text-xs text-muted-foreground">{selection.group.sub}</div>
               <p className="text-[13px]">{selection.group.why}</p>
               {selection.group.extra && <p className="text-xs text-foreground/80">{selection.group.extra}</p>}
-              {visibleSources(selection.group, showDims).length > 0 && (
-                <div className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
-                  <Kicker>Comes from</Kicker>
-                  {visibleSources(selection.group, showDims).map((source) => (
+            </Section>
+            {visibleSources(selection.group, showDims).length > 0 && (
+              <Section title="Comes from" open={open("from")} onToggle={() => toggle("from")}>
+                <div className="flex flex-col">
+                  {visibleSources(selection.group, showDims).map((item) => (
                     <button
-                      key={source.id}
+                      key={item.id}
                       type="button"
-                      onClick={() => onSelect(source.id)}
+                      onClick={() => onSelect(item.id)}
                       className="flex items-center gap-1.5 rounded py-1 text-left hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
-                      <ScopeSwatch scope={source.scope} dim={source.kind !== "sent"} />
-                      <span className="min-w-0 flex-1 break-all font-mono text-xs">{source.title}</span>
-                      <Pill tone={sourceKindTone(source.kind)}>
-                        {sourceKindLabel(source.kind, selection.band.role)}
+                      <ScopeSwatch scope={item.scope} dim={item.kind !== "sent"} />
+                      <span className="min-w-0 flex-1 break-all font-mono text-xs">{item.title}</span>
+                      <Pill tone={sourceKindTone(item.kind)}>
+                        {sourceKindLabel(item.kind, selection.band.role)}
                       </Pill>
                     </button>
                   ))}
                 </div>
-              )}
-            </>
-          )}
-          <Inside map={map} selection={selection} onPickItem={onPickItem} />
-        </div>
-      )}
-      <div className="flex flex-col gap-2.5">
-        <h3 className="flex items-center gap-1.5 text-[13px] font-semibold">
-          <TriangleAlert className="h-4 w-4 text-amber-600" aria-hidden="true" />
-          Warnings
-        </h3>
-        {map.warnings.length === 0 && <p className="text-xs text-muted-foreground">None for this start.</p>}
-        {map.warnings.map((warning) => (
-          <div
-            key={`${warning.title}:${warning.body}`}
-            className="flex flex-col gap-0.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-700 dark:bg-amber-950/40"
+              </Section>
+            )}
+          </>
+        )}
+        {selection && count !== null && (
+          <Section
+            title="What’s inside"
+            aside={count}
+            open={open("inside")}
+            onToggle={() => toggle("inside")}
           >
-            <span className="text-[13px] font-semibold text-amber-900 dark:text-amber-200">
-              {warning.title}
-            </span>
-            <span className="text-xs text-amber-900/80 dark:text-amber-200/80">{warning.body}</span>
-          </div>
-        ))}
+            <Inside map={map} selection={selection} onPickItem={onPickItem} />
+          </Section>
+        )}
+        <Section
+          title="Warnings"
+          aside={map.warnings.length === 0 ? "None" : map.warnings.length}
+          open={open("warnings")}
+          onToggle={() => toggle("warnings")}
+        >
+          {map.warnings.length === 0 && <p className="text-xs text-muted-foreground">None for this start.</p>}
+          {map.warnings.map((warning) => (
+            <div
+              key={`${warning.title}:${warning.body}`}
+              className="flex flex-col gap-0.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-700 dark:bg-amber-950/40"
+            >
+              <span className="flex items-center gap-1.5 text-[13px] font-semibold text-amber-900 dark:text-amber-200">
+                <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {warning.title}
+              </span>
+              <span className="text-xs text-amber-900/80 dark:text-amber-200/80">{warning.body}</span>
+            </div>
+          ))}
+        </Section>
       </div>
     </aside>
   );

@@ -348,6 +348,15 @@ export interface FileText {
   language: Language;
 }
 
+/** A top-level text value of a TOML file, read together with the hash of the same read. */
+export interface TomlText {
+  path: string;
+  key: string;
+  /** `null` when the file doesn't set the key. */
+  value: string | null;
+  hash: string;
+}
+
 export interface CodexSettings {
   path: string;
   hash: string;
@@ -377,6 +386,7 @@ export type Mutation =
   | { type: "tomlDelete"; path: string[] }
   | { type: "tomlSkillsConfig"; skillPath: string; skillName: string | null; enabled: boolean }
   | { type: "tomlAutomation"; patch: JsonValue }
+  | { type: "tomlText"; key: string; value: string }
   | { type: "frontmatter"; changes: FrontmatterChange[]; body: string | null }
   | { type: "codexSkillPolicy"; allowImplicitInvocation: boolean }
   | { type: "rawText" }
@@ -509,7 +519,14 @@ export type LoadDetail =
       moreHeadings: number;
       imports: string[];
     }
-  | { type: "text"; label: string; text: string; truncated: boolean }
+  | {
+      type: "text";
+      label: string;
+      /** The config key that holds the text, such as `developer_instructions`. */
+      key: string | null;
+      text: string;
+      truncated: boolean;
+    }
   | { type: "keys"; label: string; keys: LoadKey[] };
 
 export interface LoadSource {

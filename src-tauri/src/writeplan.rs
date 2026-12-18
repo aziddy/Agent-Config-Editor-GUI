@@ -60,6 +60,11 @@ pub fn build(input: PlanInput<'_>) -> AppResult<WritePlan> {
             Some(apply_mutation(&base, m, path, &mut warnings)?)
         }
     };
+    if matches!(input.mutation, Mutation::RawText) {
+        if let Some(problem) = new_text.as_deref().and_then(|t| syntax_problem(path, t)) {
+            warnings.push(problem);
+        }
+    }
     let mode = input
         .mode
         .or_else(|| fs::metadata(path).ok().map(|m| fsutil::mode_of(&m)));
@@ -86,6 +91,31 @@ pub fn build(input: PlanInput<'_>) -> AppResult<WritePlan> {
         mutation: input.mutation,
         description: input.description,
     })
+}
+
+/// Why raw text saved to a `.toml` or `.json` file would not parse. Raw saves skip the
+/// structured writers, so this is the only check before the agent reads the file.
+fn syntax_problem(path: &Path, text: &str) -> Option<String> {
+    let line_of = |offset: usize| text[..offset.min(text.len())].matches('\n').count() + 1;
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("toml") => text.parse::<DocumentMut>().err().map(|e| {
+            let at = e.span().map(|s| format!(" (line {})", line_of(s.start)));
+            format!(
+                "Not valid TOML{}: {}. The agent may fail to read this file.",
+                at.unwrap_or_default(),
+                e.message().trim_end_matches('.')
+            )
+        }),
+        Some("json") if !text.trim().is_empty() => {
+            serde_json::from_str::<Value>(text).err().map(|e| {
+                format!(
+                    "Not valid JSON (line {}): {e}. The agent may fail to read this file.",
+                    e.line()
+                )
+            })
+        }
+        _ => None,
+    }
 }
 
 pub fn unified_diff(path: &Path, old: &str, new: &str) -> String {
@@ -132,6 +162,11 @@ pub fn apply_mutation(
         } => {
             let mut doc = parse_toml(base, path)?;
             toml_skills_config(&mut doc, skill_path, skill_name.as_deref(), *enabled);
+            Ok(doc.to_string())
+        }
+        Mutation::TomlText { key, value } => {
+            let mut doc = parse_toml(base, path)?;
+            toml_set_text(&mut doc, key, value)?;
             Ok(doc.to_string())
         }
         Mutation::TomlAutomation { patch } => {
@@ -373,6 +408,74 @@ pub fn single_line_string(s: &str) -> toml_edit::Value {
     let mut v = doc["v"].as_value().expect("value").clone();
     v.decor_mut().clear();
     v
+}
+
+/// A multi-line basic string (`"""…"""`) that keeps line breaks as real lines, so long text
+/// reads in the file as it will be sent. Escapes only what the format requires.
+pub fn multi_line_string(s: &str) -> toml_edit::Value {
+    let mut body = String::with_capacity(s.len() + 8);
+    // Unescaped quotes just written: a third in a row would close the string.
+    let mut run = 0;
+    for c in s.chars() {
+        if c == '"' {
+            if run == 2 {
+                body.push_str("\\\"");
+                run = 0;
+            } else {
+                body.push('"');
+                run += 1;
+            }
+            continue;
+        }
+        run = 0;
+        match c {
+            '\\' => body.push_str("\\\\"),
+            '\n' | '\t' => body.push(c),
+            '\r' => body.push_str("\\r"),
+            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                body.push_str(&format!("\\u{:04X}", c as u32))
+            }
+            c => body.push(c),
+        }
+    }
+    // Quotes at the very end would merge with the closing delimiter.
+    if run > 0 {
+        body.truncate(body.len() - run);
+        body.push_str(&"\\\"".repeat(run));
+    }
+    let snippet = format!("v = \"\"\"\n{body}\"\"\"\n");
+    let doc: DocumentMut = snippet.parse().expect("escaped string is valid TOML");
+    let mut v = doc["v"].as_value().expect("value").clone();
+    v.decor_mut().clear();
+    v
+}
+
+/// Set top-level `key` to `text`. Comments and spacing around an existing value are kept; a
+/// key that holds anything other than text is refused.
+pub fn toml_set_text(doc: &mut DocumentMut, key: &str, text: &str) -> AppResult<()> {
+    let mut new_val = if text.contains('\n') {
+        multi_line_string(text)
+    } else {
+        toml_edit::Value::from(text)
+    };
+    match doc.get_mut(key) {
+        // Same text: keep how the file spells it, quotes and escapes included.
+        Some(Item::Value(old)) if old.as_str() == Some(text) => {}
+        Some(Item::Value(old)) if old.is_str() => {
+            *new_val.decor_mut() = old.decor().clone();
+            *old = new_val;
+        }
+        Some(_) => {
+            return Err(AppError::invalid(format!(
+                "{key} is not a text value; edit it in the file"
+            )))
+        }
+        None => {
+            new_val.decor_mut().set_prefix(" ");
+            doc.insert(key, Item::Value(new_val));
+        }
+    }
+    Ok(())
 }
 
 pub fn json_to_toml_value(v: &Value) -> AppResult<toml_edit::Value> {
@@ -1083,6 +1186,68 @@ pub fn guard_protected(homes: &Homes, path: &Path, mutation: &Mutation) -> AppRe
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn toml_set_text_writes_line_breaks_as_a_block_and_keeps_decor() {
+        let mut doc: DocumentMut = "a = 1\nnote = 'x' # why\n\n[t]\nk = 2\n".parse().unwrap();
+        toml_set_text(&mut doc, "note", "say \"hi\"\npath C:\\x\nend\"\"\"").unwrap();
+        toml_set_text(&mut doc, "added", "one line").unwrap();
+        let out = doc.to_string();
+        assert_eq!(
+            out,
+            "a = 1\nnote = \"\"\"\nsay \"hi\"\npath C:\\\\x\nend\"\"\\\"\"\"\" # why\nadded = \"one line\"\n\n[t]\nk = 2\n"
+        );
+        let back: DocumentMut = out.parse().unwrap();
+        assert_eq!(
+            back["note"].as_str(),
+            Some("say \"hi\"\npath C:\\x\nend\"\"\"")
+        );
+        for tricky in [
+            "\"\"\"\"\"",
+            "\"",
+            "a\"\nb\"\"",
+            "\nlead\n",
+            "tab\tcr\r\nbell\u{7}",
+        ] {
+            let mut d = DocumentMut::new();
+            toml_set_text(&mut d, "v", tricky).unwrap();
+            let round: DocumentMut = d.to_string().parse().unwrap();
+            assert_eq!(round["v"].as_str(), Some(tricky), "{}", d);
+        }
+        let mut literal: DocumentMut = "a = '''\nkeep \\ as is\n'''\n".parse().unwrap();
+        toml_set_text(&mut literal, "a", "keep \\ as is\n").unwrap();
+        assert_eq!(literal.to_string(), "a = '''\nkeep \\ as is\n'''\n");
+        assert!(toml_set_text(&mut doc, "t", "x").is_err());
+        assert!(toml_set_text(&mut doc, "a", "x").is_err());
+    }
+
+    #[test]
+    fn syntax_problem_flags_broken_toml_and_json_only() {
+        let toml = Path::new("/x/config.toml");
+        // An unclosed multi-line string is reported where the closing quotes were expected.
+        let broken = syntax_problem(
+            toml,
+            "model = \"x\"\ndeveloper_instructions = \"\"\"\nnever closed\n",
+        )
+        .unwrap();
+        assert!(
+            broken.starts_with("Not valid TOML (line 4): invalid multi-line basic string"),
+            "{broken}"
+        );
+        assert!(syntax_problem(toml, "a = 1\na = 2\n")
+            .unwrap()
+            .contains("(line 2)"));
+        assert_eq!(syntax_problem(toml, "model = \"x\"\n[a]\nb = 1\n"), None);
+        let json = Path::new("/x/settings.json");
+        assert!(syntax_problem(json, "{\n  \"a\": 1,\n}")
+            .unwrap()
+            .starts_with("Not valid JSON (line 3)"));
+        assert_eq!(syntax_problem(json, ""), None);
+        assert_eq!(
+            syntax_problem(Path::new("/x/AGENTS.md"), "\"\"\" anything"),
+            None
+        );
+    }
 
     const CODEX_FIXTURE: &str = r#"model = "gpt-6"
 

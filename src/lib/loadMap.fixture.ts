@@ -60,7 +60,13 @@ export function harborMap(): LoadMap {
                 path: "/work/harbor/.codex/config.toml",
                 combine: { rule: "replaced", text: "The closest layer wins whole." },
                 detail: [
-                  { type: "text", label: "developer_instructions", text: "Ship small.", truncated: false },
+                  {
+                    type: "text",
+                    label: "developer_instructions",
+                    key: "developer_instructions",
+                    text: "Ship small.",
+                    truncated: false,
+                  },
                 ],
               }),
               source({

@@ -8,6 +8,7 @@ import {
   type SkillFilters,
   sameSkillFilters,
 } from "@/lib/entities";
+import { DOCK_DEFAULT_WIDTH, DOCK_MIN_WIDTH } from "@/lib/loadMap";
 import type { Agent, EntityKind, MemorySource } from "@/lib/types";
 
 export type NavKind = EntityKind | "projects" | "loadMap" | "codexConfig" | "codexSettings" | "settings";
@@ -34,6 +35,11 @@ interface UiState {
   loadMapAgent: Agent | null;
   loadMapStart: string | null;
   setLoadMapTarget: (target: { agent?: Agent; start?: string | null }) => void;
+  /** Width of the load map's Why dock, and whether it is folded to a strip. */
+  loadMapDockWidth: number;
+  loadMapDockFolded: boolean;
+  setLoadMapDockWidth: (width: number) => void;
+  toggleLoadMapDock: () => void;
   navigationPending: boolean;
   navigationGuard: NavigationGuard | null;
   setNavigationGuard: (guard: NavigationGuard | null) => void;
@@ -95,6 +101,13 @@ export const useUiStore = create<UiState>((set, get) => ({
       loadMapAgent: agent ?? s.loadMapAgent,
       loadMapStart: start === undefined ? s.loadMapStart : start,
     })),
+  loadMapDockWidth: DOCK_DEFAULT_WIDTH,
+  loadMapDockFolded: false,
+  setLoadMapDockWidth: (width) => {
+    // The screen clamps to the space it has; keep only what is sane anywhere.
+    if (Number.isFinite(width)) set({ loadMapDockWidth: Math.max(DOCK_MIN_WIDTH, Math.min(2400, width)) });
+  },
+  toggleLoadMapDock: () => set((s) => ({ loadMapDockFolded: !s.loadMapDockFolded })),
   navigationPending: false,
   navigationGuard: null,
   setNavigationGuard: (navigationGuard) => set({ navigationGuard }),
