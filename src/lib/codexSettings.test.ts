@@ -1,5 +1,25 @@
 import { expect, it } from "vitest";
-import { codexSettingChanges, featureFields, setSetting, settingsValid, settingValue } from "./codexSettings";
+import {
+  ALL_FIELDS,
+  codexSettingChanges,
+  featureFields,
+  setSetting,
+  settingsValid,
+  settingValue,
+} from "./codexSettings";
+
+it("provides short and expanded explanations for every setting, including existing-only flags", () => {
+  const features = { terminal_resize_reflow: true, js_repl: false, "flag.with.dots": true };
+  const flags = featureFields({ features }, {}, [["features", "code_mode"]]);
+  for (const field of [...ALL_FIELDS, ...flags]) {
+    expect(field.help.trim(), field.label).not.toBe("");
+    expect(field.details.trim().length, field.label).toBeGreaterThan(field.help.length);
+  }
+  const byName = new Map(flags.map((field) => [field.path[1], field]));
+  expect(byName.get("terminal_resize_reflow")?.details).toContain("ignore both values");
+  expect(byName.get("flag.with.dots")?.help).toContain("doesn’t recognize");
+  expect(byName.get("code_mode")?.details).toContain("JavaScript");
+});
 
 it("builds changed-leaf patches without writing defaults or losing explicit false and empty lists", () => {
   const before = { model: "custom-model", features: { hooks: true }, tui: { status_line: ["model"] } };

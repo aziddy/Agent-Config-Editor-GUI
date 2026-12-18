@@ -68,11 +68,15 @@ The map is worked out from the files on disk and never launches an agent. Codex 
 
 ## How edits work
 
-**Codex Settings** edits your user-level `config.toml`. Search by label or TOML key, use **Overrides only** to review explicit settings, or expand **Advanced** within a card. Search includes collapsed settings. The picker beside a model, provider, reasoning effort or tier shows suggestions and the text box accepts custom values.
+**Codex Settings** edits your user-level `config.toml`. Each setting has a short explanation. Click its label or question mark for details, the TOML key, the default and any numeric limits. Press Escape or click outside to close the explanation. Help works offline and in read-only mode. Flags outside the bundled catalog may have only a compatibility note.
+
+Search by label, TOML key or words in the explanations, use **Overrides only** to review explicit settings, or expand **Advanced** within a card. Search includes collapsed settings. The picker beside a model, provider, reasoning effort or tier shows suggestions and the text box accepts custom values.
 
 Unset controls show the Codex default. Overridden controls keep that baseline visible underneath. Changing a model or context window updates related hints immediately. For example, the bundled GPT-6.3 Astra profile starts with 272,000 tokens and normally compacts at 244,800. Reset removes the key on save. Viewing the page and recalculating hints never write defaults. **Save…** previews your edited fields together in one diff. Structured policies, provider credentials and other custom TOML remain in **Codex Config**.
 
 The hints use a local snapshot of [Codex CLI 0.178.0–0.179.0](https://github.com/openai/codex/releases/tag/rust-v0.179.0). The editor does not call your provider or launch Codex. Account access, client, project trust, managed policies and custom catalogs can change effective values. When updating the snapshot, check the [configuration schema](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/config.schema.json), [bundled models](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/models-manager/models.json), [Plan preset](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/models-manager/src/collaboration_mode_presets.rs), [memory limits](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/config/src/types.rs#L60-L69) and [feature defaults](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/features/src/lib.rs) alongside the [configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
+
+For details behind the explanations, see the [local memory guide](https://learn.chatgpt.com/docs/customization/memories), the [memory selection rules](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/state/src/runtime/memories.rs), [prompt history trimming](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/message-history/src/lib.rs) and [skills catalog layouts](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/ext/skills/src/prompt_catalog/budget.rs).
 
 Open **Codex Config** in the sidebar to view and edit the full `~/.codex/config.toml` with TOML syntax highlighting, diff previews, and backup history. The page uses the resolved Codex home, including `CODEX_HOME` and sandbox mode, independently of the agent and location filters.
 
