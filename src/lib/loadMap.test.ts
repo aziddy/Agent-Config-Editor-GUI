@@ -7,6 +7,7 @@ import {
   matchesInventory,
   owningRoot,
   resolveSelection,
+  searchFolders,
   selectionId,
   sourceBadge,
   sourceKindLabel,
@@ -94,4 +95,31 @@ it("finds the tracked project that holds a folder", () => {
   expect(owningRoot(roots, "/work/harbor/packages/kit/src")).toBe("/work/harbor/packages/kit");
   expect(owningRoot(roots, "/work/harbor-two")).toBe("/work/harbor-two");
   expect(owningRoot(roots, "/work/harborside")).toBeNull();
+});
+
+it("ranks exact, prefix and other name matches before paths, keeping ties in their original order", () => {
+  const options = ["/web/tools", "/work/my-web", "/work/web-z", "/apps/Web", "/work/web-a", "/work/api"].map(
+    (path) => ({ path, label: path.slice(1) }),
+  );
+  expect(searchFolders(options, "  ").map((row) => row.path)).toEqual(options.map((row) => row.path));
+  const matches = searchFolders(options, " WEB ");
+  expect(matches.map((row) => row.path)).toEqual([
+    "/apps/Web",
+    "/work/web-z",
+    "/work/web-a",
+    "/work/my-web",
+    "/web/tools",
+  ]);
+  expect(matches[0]).toMatchObject({ label: "apps/Web", parent: null });
+  expect(matches.at(-1)?.parent).toBe("/web");
+  expect(searchFolders(options, "apps/web/").map((row) => row.path)).toEqual(["/apps/Web"]);
+});
+
+it("keeps duplicate folder names distinguishable even when a path search leaves one result", () => {
+  const options = [
+    { path: "/work/api", label: "api" },
+    { path: "/other/api", label: "api" },
+  ];
+  expect(searchFolders(options, "api").map((row) => row.parent)).toEqual(["/work", "/other"]);
+  expect(searchFolders(options, "/other")).toEqual([{ ...options[1], parent: "/other" }]);
 });

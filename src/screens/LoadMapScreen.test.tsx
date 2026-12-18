@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { harborMap } from "@/lib/loadMap.fixture";
 import type { Snapshot } from "@/lib/types";
@@ -29,7 +29,9 @@ afterEach(() => {
 
 function view(
   projects: Snapshot["projects"] = [{ root: "/work/harbor", trackedBy: ["codex"], exists: true }],
+  map = harborMap(),
 ) {
+  useUiStore.setState({ nav: "loadMap" });
   const snapshot = {
     projects,
     skills: [{ id: "codex:skill:anchor", name: "anchor" }],
@@ -45,7 +47,7 @@ function view(
   loadMapQuery.mockImplementation((_agent: string, start: string | null) =>
     start === null
       ? { data: undefined, isError: false, isFetching: false, isPlaceholderData: false }
-      : { data: harborMap(), isError: false, isFetching: false, isPlaceholderData: false },
+      : { data: map, isError: false, isFetching: false, isPlaceholderData: false },
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -77,9 +79,8 @@ it("maps the first project the agent tracks and explains the default card", () =
   expect(why().getByText("Ship small.")).toBeTruthy();
   expect(why().getByText("The closest layer wins whole.")).toBeTruthy();
   expect(why().getByText("Your global developer_instructions aren’t sent here")).toBeTruthy();
-  expect((screen.getByRole("combobox", { name: "Start in" }) as HTMLSelectElement).value).toBe(
-    "/work/harbor/apps/web",
-  );
+  expect(screen.getByRole("button", { name: "Project" }).textContent).toBe("harbor");
+  expect(screen.getByRole("button", { name: "Start in" }).textContent).toBe("apps/web/");
 });
 
 it("shows why a card is or isn't sent, and what it holds", async () => {
@@ -142,15 +143,80 @@ it("filters the list by scope", async () => {
   expect(list().getByRole("button", { name: /anchor/ })).toBeTruthy();
 });
 
-it("switches agent and start folder", async () => {
+it("searches projects locally and commits only the highlighted path on Enter", async () => {
+  view([
+    { root: "/work/harbor", trackedBy: ["codex"], exists: true },
+    { root: "/web/tools", trackedBy: ["claude"], exists: true },
+    { root: "/work/web", trackedBy: ["claude"], exists: true },
+    { root: "/gone/web", trackedBy: ["codex"], exists: false },
+  ]);
+  const trigger = screen.getByRole("button", { name: "Project" });
+  await click(trigger);
+  const search = screen.getByRole("combobox", { name: "Search projects" });
+  await waitFor(() => expect(document.activeElement).toBe(search));
+  const selected = screen.getByRole("option", { selected: true });
+  expect(selected.textContent).toBe("harbor");
+  expect(search.getAttribute("aria-activedescendant")).toBe(selected.id);
+  fireEvent.mouseMove(screen.getByRole("option", { name: "tools" }));
+  expect(search.getAttribute("aria-activedescendant")).not.toBe(selected.id);
+  expect(selected.getAttribute("aria-selected")).toBe("true");
+
+  fireEvent.change(search, { target: { value: "Web" } });
+  const results = screen.getAllByRole("option");
+  expect(results.map((row) => row.title)).toEqual(["/work/web", "/web/tools"]);
+  expect(search.getAttribute("aria-activedescendant")).toBe(results[0]?.id);
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  expect(search.getAttribute("aria-activedescendant")).toBe(results[1]?.id);
+  fireEvent.keyDown(search, { key: "ArrowUp" });
+  expect(search.getAttribute("aria-activedescendant")).toBe(results[0]?.id);
+  expect(loadMapQuery).toHaveBeenCalledTimes(1);
+  expect(useUiStore.getState().loadMapStart).toBeNull();
+
+  loadMapQuery.mockReturnValue({ data: harborMap(), isPlaceholderData: true, isFetching: true });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(loadMapQuery).toHaveBeenLastCalledWith("codex", "/work/web");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(trigger.textContent).toBe("web");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start in" }).disabled).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+it("handles empty results and resets search on Escape or an outside click without changing the map", async () => {
+  view();
+  const trigger = screen.getByRole("button", { name: "Start in" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const search = await screen.findByRole("combobox", { name: "Search folders" });
+  fireEvent.change(search, { target: { value: "missing" } });
+  expect(screen.getByText("No matching folders.")).toBeTruthy();
+  expect(search.hasAttribute("aria-activedescendant")).toBe(false);
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  fireEvent.keyDown(search, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect(screen.queryByRole("listbox")).toBeNull();
+
+  await click(trigger);
+  const reopened = screen.getByRole<HTMLInputElement>("combobox", { name: "Search folders" });
+  expect(reopened.value).toBe("");
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  fireEvent.change(reopened, { target: { value: "apps/web/" } });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await act(async () => {
+    fireEvent.pointerDown(document.body);
+  });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(loadMapQuery).toHaveBeenCalledTimes(1);
+});
+
+it("switches agent and selects a start folder by clicking a search result", async () => {
   view();
   await click(screen.getByRole("button", { name: "Claude Code" }));
   expect(loadMapQuery).toHaveBeenLastCalledWith("claude", "/work/harbor");
-  await act(async () => {
-    fireEvent.change(screen.getByRole("combobox", { name: "Start in" }), {
-      target: { value: "/work/harbor" },
-    });
-  });
+  await click(screen.getByRole("button", { name: "Start in" }));
+  const search = screen.getByRole("combobox", { name: "Search folders" });
+  fireEvent.change(search, { target: { value: "harb" } });
+  await click(screen.getByRole("option", { name: "harbor/ (project root)" }));
+  expect(screen.queryByRole("listbox")).toBeNull();
   expect(loadMapQuery).toHaveBeenLastCalledWith("claude", "/work/harbor");
   expect(useUiStore.getState().loadMapStart).toBe("/work/harbor");
 
@@ -159,9 +225,20 @@ it("switches agent and start folder", async () => {
   expect(loadMapQuery).toHaveBeenLastCalledWith("claude", "/elsewhere/project");
 });
 
+it("keeps the untracked project and the Browse hint for truncated folder lists", async () => {
+  useUiStore.setState({ loadMapStart: "/work/harbor/apps/web" });
+  view([], { ...harborMap(), startDirsTruncated: true });
+  expect(screen.getByRole("button", { name: "Project" }).textContent).toBe("harbor (not tracked)");
+  await click(screen.getByRole("button", { name: "Start in" }));
+  expect(screen.getByText("More folders: use Browse")).toBeTruthy();
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+});
+
 it("asks for a folder when no project is tracked", () => {
   view([]);
   expect(loadMapQuery).toHaveBeenLastCalledWith("codex", null);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Project" }).disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Start in" }).disabled).toBe(true);
   expect(screen.getByRole("heading", { name: "Pick a folder to map" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Choose a folder" })).toBeTruthy();
 });
