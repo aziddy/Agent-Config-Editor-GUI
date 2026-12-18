@@ -24,6 +24,8 @@ interface UiState {
   search: string;
   detailTab: DetailTab;
   showDuplicates: boolean;
+  explainHookFields: boolean;
+  showUnusedHookFields: boolean;
   sidebarCollapsed: boolean;
   entityListCollapsed: boolean;
   editorTreeWidth: number;
@@ -50,6 +52,8 @@ interface UiState {
   navigateToEntity: (nav: EntityKind, selectedId: string) => Promise<boolean>;
   setSearch: (s: string) => void;
   setDetailTab: (t: DetailTab) => void;
+  setExplainHookFields: (show: boolean) => void;
+  setShowUnusedHookFields: (show: boolean) => void;
   toggleDuplicates: () => void;
   toggleSidebar: () => void;
   toggleEntityList: () => void;
@@ -78,6 +82,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   search: "",
   detailTab: "overview",
   showDuplicates: false,
+  explainHookFields: true,
+  showUnusedHookFields: true,
   sidebarCollapsed: false,
   entityListCollapsed: false,
   editorTreeWidth: 220,
@@ -225,6 +231,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
   setSearch: (search) => set({ search }),
   setDetailTab: (detailTab) => set({ detailTab }),
+  setExplainHookFields: (explainHookFields) => set({ explainHookFields }),
+  setShowUnusedHookFields: (showUnusedHookFields) => set({ showUnusedHookFields }),
   toggleDuplicates: () => set((s) => ({ showDuplicates: !s.showDuplicates })),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   toggleEntityList: () => set((s) => ({ entityListCollapsed: !s.entityListCollapsed })),

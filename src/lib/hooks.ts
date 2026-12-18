@@ -49,9 +49,10 @@ export function hookTrigger(event: string): string {
 
 export interface HookField {
   key: string;
-  value: string;
+  /** null means there is no specific default to display. Configured JSON null renders as "null". */
+  value: string | null;
   help: string;
-  defaulted?: boolean;
+  unused?: boolean;
 }
 
 function matcherField({ agent, event }: HookEvent, matcher: string | null): HookField | null {
@@ -76,7 +77,7 @@ function matcherField({ agent, event }: HookEvent, matcher: string | null): Hook
   return {
     key: "matcher",
     value: matcher === null ? (tools ? "All tools" : "All") : matcher || '""',
-    defaulted: matcher === null,
+    unused: matcher === null,
     help,
   };
 }
@@ -137,22 +138,24 @@ function timeoutField({ agent, event }: HookEvent, entry: HookEntry): HookField 
     key: "timeout",
     value: `${value} ${value === 1 ? "second" : "seconds"}`,
     help,
-    defaulted: entry.timeout === null,
+    unused: entry.timeout === null,
   };
 }
 
 const extraHelp = new Map<string, string>([
   ["statusMessage", "Message shown while the hook runs."],
   ["commandWindows", "Command to use on Windows instead of the main command."],
+  ["includeWorkspaceRoots", "When enabled, sends the workspace folder paths with the event."],
   [
     "additionalContextLimit",
-    "Limits how much context reaches the model before Codex saves the full output and sends a preview.",
+    "Token threshold for saving long hook output to disk and sending the model a preview.",
   ],
   ["server", "Name of the MCP server that provides the tool."],
   ["tool", "Name of the tool to call on that server."],
   ["input", "Arguments to send to the tool. Templates can insert values from the event."],
   ["prompt", "Instructions for evaluating the event."],
   ["model", "Model that evaluates the prompt."],
+  ["continueOnBlock", "When enabled, Claude gets the reason for a blocked action and can keep working."],
   ["url", "Destination for the HTTP POST request."],
   ["headers", "Additional headers sent with the request."],
   ["allowedEnvVars", "Environment variables allowed in header values."],
@@ -164,8 +167,57 @@ const extraHelp = new Map<string, string>([
   ["onFailure", "Controls whether the action can proceed if the hook fails."],
 ]);
 
-export function hookFields(hook: HookEvent, entry: HookEntry): HookField[] {
+// Only suggest options for the current handler. Explicit values are always shown, even
+// when a client ignores them. Codex handler options are defined in codex-rs/core/config.schema.json.
+function optionalExtras({ agent, event }: HookEvent, entry: HookEntry): Record<string, string | null> {
+  const type = entry.hookType;
+  const options: Record<string, string | null> = { statusMessage: null };
+  if (type === "mcp_tool") options.input = "{}";
+  if (agent === "codex") {
+    if (type === "command") options.commandWindows = null;
+    if (["PreToolUse", "PostToolUse", "Stop", "SubagentStop"].includes(event)) {
+      options.includeWorkspaceRoots = "false";
+    }
+    if (["PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit", "SubagentStart"].includes(event)) {
+      options.additionalContextLimit = "2500";
+    }
+    if (!entry.async && !["SessionEnd", "Interrupt", "PreModelRequest", "PostModelRequest"].includes(event)) {
+      options.onFailure = "continue";
+    }
+    return options;
+  }
+
+  if (events.get(event)?.[1] === "tool name") options.if = null;
+  if (type === "command") {
+    options.args = null;
+    if (!Object.hasOwn(entry.extra, "args")) options.shell = "bash";
+    if (event !== "Interrupt") options.asyncRewake = "false";
+  } else if (type === "http") {
+    options.headers = null;
+    options.allowedEnvVars = null;
+  } else if (type === "prompt" || type === "agent") {
+    options.model = "Background model";
+    if (type === "prompt" && ["PreToolUse", "PostToolUse", "TeammateIdle", "TaskCompleted"].includes(event)) {
+      options.continueOnBlock = "false";
+    }
+    return options;
+  }
+  if (
+    !entry.async &&
+    !entry.extra.asyncRewake &&
+    !["Stop", "SubagentStop", "TaskCompleted", "TeammateIdle"].includes(event)
+  ) {
+    options.onFailure = null;
+  }
+  return options;
+}
+
+export function hookFields(hook: HookEvent, entry: HookEntry, showUnused: boolean): HookField[] {
   const fields: HookField[] = [];
+  const supported =
+    entry.hookType === "command" ||
+    (entry.hookType === "mcp_tool" && !(hook.agent === "codex" && hook.event === "SessionEnd")) ||
+    (hook.agent === "claude" && ["http", "prompt", "agent"].includes(entry.hookType));
   const matcher = matcherField(hook, entry.matcher);
   if (matcher) fields.push(matcher);
   fields.push({ key: "type", value: entry.hookType, help: typeHelp(hook, entry.hookType) });
@@ -187,14 +239,28 @@ export function hookFields(hook: HookEvent, entry: HookEntry): HookField[] {
       help: extraHelp.get(key) ?? "Additional setting from the hook definition.",
     });
   }
-  if (entry.hookType === "command" || entry.async !== null) {
+  const supportsAsync =
+    entry.hookType === "command" &&
+    (hook.agent === "codex" ? hook.event !== "SessionEnd" : hook.event !== "Interrupt");
+  if (supportsAsync || entry.async !== null) {
     fields.push({
       key: "async",
       value: String(entry.async ?? false),
-      defaulted: entry.async === null,
+      unused: entry.async === null,
       help: asyncHelp(hook, entry),
     });
   }
-  fields.push(timeoutField(hook, entry));
-  return fields;
+  if (supported || entry.timeout !== null) fields.push(timeoutField(hook, entry));
+
+  const configured = fields.filter((field) => !field.unused);
+  if (!showUnused) return configured;
+
+  const unused = fields.filter((field) => field.unused);
+  if (supported) {
+    for (const [key, value] of Object.entries(optionalExtras(hook, entry))) {
+      const help = extraHelp.get(key);
+      if (help && !Object.hasOwn(entry.extra, key)) unused.push({ key, value, help, unused: true });
+    }
+  }
+  return [...configured, ...unused];
 }

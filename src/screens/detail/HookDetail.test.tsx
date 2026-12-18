@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HookEntry, HookEvent } from "@/lib/types";
+import { useUiStore } from "@/state/uiStore";
 import { HookDetail } from "./HookDetail";
 
 const command: HookEntry = {
@@ -34,12 +35,30 @@ function view(overrides: Partial<HookEvent> = {}) {
   return openFile;
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useUiStore.setState(useUiStore.getInitialState(), true);
+});
+
+function toggleUnused() {
+  fireEvent.click(screen.getByRole("switch", { name: "Show unused fields" }));
+}
 
 describe("Hooks overview", () => {
   it("explains the event and each command field, with an optional compact view and access to the source", () => {
     const openFile = view();
     expect(screen.getByText(/Before a tool runs/)).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "Show unused fields" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(screen.getByText("statusMessage")).toBeTruthy();
+    expect(screen.getByText("commandWindows")).toBeTruthy();
+    expect(screen.getAllByText("Not set")).toHaveLength(2);
+    expect(screen.getByText("includeWorkspaceRoots")).toBeTruthy();
+    expect(screen.getByText("additionalContextLimit")).toBeTruthy();
+    expect(screen.getByText("2500")).toBeTruthy();
+    expect(screen.queryByText("onFailure")).toBeNull();
+    toggleUnused();
     expect(screen.getAllByRole("term").map((term) => term.textContent)).toEqual([
       "matcher",
       "type",
@@ -54,6 +73,7 @@ describe("Hooks overview", () => {
     expect(screen.getByText(/Time allowed for the hook/)).toBeTruthy();
     expect(screen.getByText("Trust entry found")).toBeTruthy();
     expect(screen.queryByText("Default")).toBeNull();
+    expect(screen.queryByText("Not set")).toBeNull();
     fireEvent.click(screen.getByRole("switch", { name: "Explain fields" }));
     expect(screen.queryByText(/JSON on standard input/)).toBeNull();
     for (const value of ["^Bash$", "command", command.command, "true", "5 seconds"]) {
@@ -82,14 +102,46 @@ describe("Hooks overview", () => {
       ],
     });
     const [defaults, explicit] = screen.getAllByRole("listitem").map((item) => within(item));
-    expect(defaults!.getAllByText("Default")).toHaveLength(3);
+    expect(defaults!.getByText("onFailure")).toBeTruthy();
     expect(defaults!.getByText("All tools")).toBeTruthy();
-    expect(explicit!.queryByText("Default")).toBeNull();
     expect(explicit!.getByText('""')).toBeTruthy();
     expect(explicit!.getByText("No trust entry")).toBeTruthy();
     expect(screen.getAllByText("600 seconds")).toHaveLength(2);
     expect(screen.getAllByText(/every supported tool/)).toHaveLength(2);
     expect(screen.getAllByText(/Codex waits/)).toHaveLength(2);
+    toggleUnused();
+    for (const key of ["matcher", "async", "timeout"]) {
+      expect(defaults!.queryByText(key)).toBeNull();
+      expect(explicit!.getByText(key)).toBeTruthy();
+    }
+    expect(explicit!.getByText('""')).toBeTruthy();
+    expect(explicit!.getByText("false")).toBeTruthy();
+    expect(explicit!.getByText("600 seconds")).toBeTruthy();
+    expect(screen.queryByText("onFailure")).toBeNull();
+  });
+
+  it("keeps both preferences independent across hook selections without duplicating configured options", () => {
+    const entry = {
+      ...command,
+      extra: { statusMessage: "", additionalContextLimit: 0, includeWorkspaceRoots: false },
+    };
+    view({ entries: [entry] });
+    expect(screen.getAllByText("statusMessage")).toHaveLength(1);
+    expect(screen.getAllByText("additionalContextLimit")).toHaveLength(1);
+    expect(screen.queryByText("2500")).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Explain fields" }));
+    toggleUnused();
+    cleanup();
+    view({ event: "PostToolUse", entries: [entry] });
+    expect(screen.queryByText("commandWindows")).toBeNull();
+    expect(screen.getByText('""')).toBeTruthy();
+    expect(screen.getByText("0")).toBeTruthy();
+    expect(screen.getByText("false")).toBeTruthy();
+    toggleUnused();
+    expect(screen.getByText("commandWindows")).toBeTruthy();
+    expect(screen.queryByText(/Command to use on Windows/)).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Explain fields" }));
+    expect(screen.getByText(/Command to use on Windows/)).toBeTruthy();
   });
 
   it("explains event-specific Codex limits and ignored settings", () => {
@@ -98,6 +150,55 @@ describe("Hooks overview", () => {
     expect(screen.getByText(/always waits/)).toBeTruthy();
     expect(screen.getByText("1 second")).toBeTruthy();
     expect(screen.getByText(/up to 3 seconds/)).toBeTruthy();
+    expect(screen.queryByText("additionalContextLimit")).toBeNull();
+    expect(screen.queryByText("includeWorkspaceRoots")).toBeNull();
+  });
+
+  it("shows empty input for an MCP tool without suggesting command options", () => {
+    view({
+      entries: [{ ...command, hookType: "mcp_tool", async: null, extra: { server: "files", tool: "read" } }],
+    });
+    expect(screen.getByText("input")).toBeTruthy();
+    expect(screen.getByText("{}")).toBeTruthy();
+    expect(screen.queryByText("commandWindows")).toBeNull();
+    expect(screen.queryByText("async")).toBeNull();
+    toggleUnused();
+    expect(screen.queryByText("input")).toBeNull();
+    expect(screen.getByText("files")).toBeTruthy();
+  });
+
+  it("offers HTTP options and a tool filter for Claude HTTP hooks", () => {
+    view({
+      agent: "claude",
+      entries: [
+        {
+          ...command,
+          hookType: "http",
+          async: null,
+          trustEntryPresent: null,
+          extra: { url: "https://example.com" },
+        },
+      ],
+    });
+    for (const key of ["if", "headers", "allowedEnvVars", "onFailure", "statusMessage"]) {
+      expect(screen.getByText(key)).toBeTruthy();
+    }
+    expect(screen.queryByText("args")).toBeNull();
+    expect(screen.queryByText("input")).toBeNull();
+    expect(screen.queryByText("includeWorkspaceRoots")).toBeNull();
+  });
+
+  it("avoids offering ignored settings for a Claude command with arguments on Interrupt", () => {
+    view({
+      agent: "claude",
+      event: "Interrupt",
+      entries: [{ ...command, matcher: null, async: null, trustEntryPresent: null, extra: { args: [] } }],
+    });
+    expect(screen.getByText("args")).toBeTruthy();
+    expect(screen.getByText("matcher")).toBeTruthy();
+    for (const key of ["if", "async", "asyncRewake", "shell", "once", "commandWindows"]) {
+      expect(screen.queryByText(key)).toBeNull();
+    }
   });
 
   it("presents MCP settings without a synthetic command and masks nested and top-level secrets", () => {
