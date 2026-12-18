@@ -169,7 +169,7 @@ function settingSections(base: CodexSettings, draft: JsonMap, defaults: CodexDef
       ? {
           ...field,
           readOnly: true,
-          help: `Legacy agents.max_threads is set to ${legacyAgentLimit}. Edit or remove it in Codex Config first.`,
+          note: `Legacy agents.max_threads is set to ${legacyAgentLimit}. Edit or remove it in Codex Config first.`,
         }
       : field,
   );
@@ -183,7 +183,7 @@ function settingSections(base: CodexSettings, draft: JsonMap, defaults: CodexDef
       ? {
           ...field,
           readOnly: true,
-          help: "Legacy exclude/include_only arrays are configured. Edit or remove them in Codex Config before adding filters.",
+          note: "Legacy exclude/include_only arrays are configured. Edit or remove them in Codex Config before adding filters.",
         }
       : field,
   );
@@ -207,18 +207,20 @@ function settingSections(base: CodexSettings, draft: JsonMap, defaults: CodexDef
     fallback: "Project trust",
     kind: "choice",
     options: [...new Set([":read-only", ":workspace", ":danger-full-access", ...base.permissionProfiles])],
-    help: "This config uses named permissions. Legacy sandbox settings are left in TOML.",
+    help: "Choose which files and networks commands can access.",
+    details:
+      "Use `:read-only` to inspect files, `:workspace` to allow project edits, or `:danger-full-access` to remove sandbox restrictions. Other names refer to rules in the `[permissions]` table.\n\nThis file uses named profiles. The editor leaves legacy sandbox settings in TOML.",
   };
 
   const context = CONTEXT_FIELDS.map((field) =>
     field.path[0] === "model_context_window" && defaults.maxWindow
-      ? { ...field, help: `Bundled model maximum · ${formatDefault(defaults.maxWindow)} tokens.` }
+      ? { ...field, note: `Bundled model maximum · ${formatDefault(defaults.maxWindow)} tokens.` }
       : field,
   );
   const workspace = WORKSPACE_FIELDS.map((field) =>
     draft.sandbox_mode === "workspace-write"
       ? field
-      : { ...field, advanced: true, help: "Applies only in workspace-write mode." },
+      : { ...field, advanced: true, note: "Applies only in workspace-write mode." },
   );
   const permissions = base.namedPermissions ? [profileField] : [...SANDBOX_FIELDS, ...workspace];
   return [
@@ -417,7 +419,14 @@ function SettingsEditor({ path, readOnly }: { path: string; readOnly: boolean })
       ...section,
       fields: section.fields.filter((field) => {
         if (onlyOverrides && !overrides.has(field)) return false;
-        const keywords = [section.title, field.label, field.path.join("."), field.help]
+        const keywords = [
+          section.title,
+          field.label,
+          field.path.join("."),
+          field.help,
+          field.details,
+          field.note,
+        ]
           .join(" ")
           .toLowerCase();
         return terms.every((term) => keywords.includes(term));
@@ -473,7 +482,7 @@ function SettingsEditor({ path, readOnly }: { path: string; readOnly: boolean })
             />
             <Input
               aria-label="Search Codex settings"
-              placeholder="Search settings or TOML keys…"
+              placeholder="Search settings, help or TOML keys…"
               value={query}
               onChange={(e) => filter(e.target.value, onlyOverrides)}
               onKeyDown={(e) => {
@@ -512,7 +521,7 @@ function SettingsEditor({ path, readOnly }: { path: string; readOnly: boolean })
           </span>
         </div>
       )}
-      <div ref={scroll} className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
+      <div ref={scroll} className="relative min-h-0 flex-1 space-y-4 overflow-auto p-4">
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             <p className="mb-1 text-xs text-muted-foreground">

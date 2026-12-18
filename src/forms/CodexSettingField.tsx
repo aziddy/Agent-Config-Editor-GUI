@@ -14,6 +14,7 @@ import {
 } from "@/lib/codexSettings";
 import type { JsonMap, JsonValue } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { CodexSettingHelp } from "./CodexSettingHelp";
 
 export function CodexSettingField({
   field,
@@ -44,7 +45,8 @@ export function CodexSettingField({
   const key = field.path.join(".");
   const isList = field.kind === "list" || field.kind === "filters";
   // Keep long provider IDs and conditional defaults readable in narrow cards.
-  const inlineDefault = value === undefined && !isList && (field.kind !== "text" || fallback.length <= 20);
+  const inlineDefault =
+    !custom && value === undefined && !isList && (field.kind !== "text" || fallback.length <= 20);
   const selectStyle = cn("h-8 w-full text-sm", inlineDefault && "text-muted-foreground");
   const error = settingError(field, value);
   const control = {
@@ -92,15 +94,26 @@ export function CodexSettingField({
       <RotateCcw className="h-3.5 w-3.5" />
     </Button>
   );
+  const hint = (
+    <div
+      id={`${id}-hint`}
+      className="pr-9 text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]"
+    >
+      <span className={inlineDefault ? "sr-only" : "block text-foreground/75"}>{defaultLabel}</span>
+      {resetPending && (
+        <span className="block font-medium text-foreground">Override will be removed on save.</span>
+      )}
+      <span className="block">{field.help}</span>
+      {field.note && <span className="block text-foreground/75">{field.note}</span>}
+    </div>
+  );
   return (
     <div className="grid min-w-0 grid-cols-[clamp(8.5rem,32%,12rem)_minmax(0,1fr)] items-start gap-3">
-      <div className="pt-2 text-xs font-medium [overflow-wrap:anywhere]" title={key}>
-        {field.label}
-      </div>
+      <CodexSettingHelp field={field} defaultLabel={defaultLabel} />
       {custom ? (
-        <div className="py-1.5 text-xs text-muted-foreground">
+        <div className="space-y-1 py-1.5 text-xs text-muted-foreground">
           <p>Custom TOML value. Edit it in Codex Config.</p>
-          <p className="mt-1 text-[11px]">{defaultLabel}</p>
+          {hint}
         </div>
       ) : (
         <fieldset disabled={disabled || field.readOnly} className="min-w-0 space-y-1" title={key}>
@@ -264,21 +277,7 @@ export function CodexSettingField({
             </div>
             {reset}
           </div>
-          <div
-            id={`${id}-hint`}
-            className={cn(
-              "pr-9 text-[11px] leading-snug text-muted-foreground [overflow-wrap:anywhere]",
-              inlineDefault && !field.help && !resetPending && "sr-only",
-            )}
-          >
-            <span className={inlineDefault ? "sr-only" : "block text-xs text-foreground/75"}>
-              {defaultLabel}
-            </span>
-            {resetPending && (
-              <span className="block font-medium text-foreground">Override will be removed on save.</span>
-            )}
-            {field.help && <span className="block">{field.help}</span>}
-          </div>
+          {hint}
           {error && (
             <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
               {error}

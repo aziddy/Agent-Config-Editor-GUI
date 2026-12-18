@@ -213,6 +213,66 @@ it("shows the expanded cards and unset options without writing defaults", async 
   );
 });
 
+it("explains a setting on click and closes on Escape without changing the draft", async () => {
+  view();
+  await model();
+  expect(
+    screen.getByRole("combobox", { name: "Use memories", description: /draw on earlier work/ }),
+  ).toBeTruthy();
+  const button = screen.getByRole("button", { name: "Explain Use memories" });
+  button.focus();
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(button);
+  const help = await screen.findByRole("dialog", { name: "Use memories" });
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(within(help).getByText("memories.use_memories")).toBeTruthy();
+  expect(help.textContent).toContain("New chats can still contribute memories");
+  expect(within(help).getByText("Default · Enabled")).toBeTruthy();
+  fireEvent.keyDown(help, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(button));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(saveButton().disabled).toBe(true);
+  expect(invoke.mock.calls.some(([op]) => op.startsWith("preview_"))).toBe(false);
+});
+
+it("finds advanced help by its explanation and keeps help available in read-only mode", async () => {
+  view({ readOnly: true });
+  await model();
+  const search = screen.getByLabelText("Search Codex settings");
+  fireEvent.change(search, { target: { value: "unicode notation" } });
+  expect(screen.getByLabelText("Render math").matches(":disabled")).toBe(true);
+  const button = screen.getByRole("button", { name: "Explain Render math" });
+  fireEvent.click(button);
+  const help = await screen.findByRole("dialog", { name: "Render math" });
+  expect(help.textContent).toContain("Unicode notation");
+  fireEvent.click(within(help).getByRole("button", { name: "Close explanation" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(button);
+  await screen.findByRole("dialog", { name: "Render math" });
+  fireEvent.pointerDown(search);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("keeps explanations beside legacy warnings and on custom TOML values", async () => {
+  view({
+    named: true,
+    custom: true,
+    values: { agents: { max_threads: 3 }, features: { "flag.with.dots": true } },
+  });
+  await model();
+  expect(screen.getByText(/Legacy agents.max_threads/)).toBeTruthy();
+  expect(screen.getByText(/Cap how many subagents/)).toBeTruthy();
+  expect(screen.getByLabelText("Explain Permissions profile")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Explain Approval policy"));
+  const help = await screen.findByRole("dialog", { name: "Approval policy" });
+  expect(help.textContent).toContain("on-request");
+  fireEvent.click(within(help).getByRole("button", { name: "Close explanation" }));
+  fireEvent.click(screen.getByLabelText("Explain flag.with.dots"));
+  const custom = await screen.findByRole("dialog", { name: "flag.with.dots" });
+  expect(custom.textContent).toContain('features."flag.with.dots"');
+  expect(custom.textContent).toContain("depend on the Codex build");
+});
+
 it("keeps defaults visible beside overrides and recalculates suggestions without adding changes", async () => {
   view({
     values: {
