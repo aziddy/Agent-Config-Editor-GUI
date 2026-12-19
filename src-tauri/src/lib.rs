@@ -85,6 +85,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::scan_all,
+            commands::list_memory_runs,
+            commands::get_memory_output,
             commands::list_automation_runs,
             commands::get_automation_run,
             commands::get_automation_run_activity,

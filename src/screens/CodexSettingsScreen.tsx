@@ -60,10 +60,11 @@ import { describeError } from "@/lib/errors";
 import { useRequestPlan } from "@/lib/mutations";
 import { useCodexSettings, useSnapshot } from "@/lib/queries";
 import { rpc } from "@/lib/rpc";
-import type { CodexSettings, JsonMap, JsonValue } from "@/lib/types";
+import type { CodexSettings, JsonMap, JsonValue, MemoryStore } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useUiStore } from "@/state/uiStore";
 import { useUnsavedChangesStore } from "@/state/unsavedChangesStore";
+import { MemoryRunsButton } from "./detail/MemoryRuns";
 
 interface Section {
   title: string;
@@ -71,6 +72,7 @@ interface Section {
   icon: LucideIcon;
   fields: Field[];
   wide?: boolean;
+  memoryStore?: MemoryStore;
 }
 
 function SettingsCard({
@@ -124,6 +126,11 @@ function SettingsCard({
         )}
       >
         {fields.filter((f) => !f.advanced).map(renderField)}
+        {section.memoryStore && (
+          <div>
+            <MemoryRunsButton preferredStore={section.memoryStore} />
+          </div>
+        )}
         {advanced.length > 0 && !filtering && (
           <button
             type="button"
@@ -223,6 +230,9 @@ function settingSections(base: CodexSettings, draft: JsonMap, defaults: CodexDef
       : { ...field, advanced: true, note: "Applies only in workspace-write mode." },
   );
   const permissions = base.namedPermissions ? [profileField] : [...SANDBOX_FIELDS, ...workspace];
+  // History belongs to the saved store even while the user edits the draft.
+  const memoryStore =
+    settingValue(base.values, ["memories", "version"]) ?? codexDefaults(base.values, base).memoryVersion;
   return [
     {
       title: "Model & reasoning",
@@ -292,6 +302,7 @@ function settingSections(base: CodexSettings, draft: JsonMap, defaults: CodexDef
       description: "These settings apply when the memory feature is enabled.",
       icon: Brain,
       fields: MEMORY_FIELDS,
+      memoryStore: memoryStore === "v2" ? "v2" : "v1",
     },
     {
       title: "Terminal & notifications",

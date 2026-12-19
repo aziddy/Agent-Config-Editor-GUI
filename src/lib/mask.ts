@@ -24,3 +24,21 @@ export function maskJson(value: JsonValue, key = ""): JsonValue {
   }
   return value;
 }
+
+/** Hide credential assignments embedded in generated notes. Scan only the key first
+ * so a prefix like "Environment: API_TOKEN=..." cannot swallow a nested assignment. */
+export function maskTextSecrets(text: string): string {
+  const keys = /\b([\w.-]{1,128})["']?[ \t]*[:=][ \t]*/g;
+  const value = /"(?:\\.|[^"\\\n])*"|'[^'\n]*'|(?:(?:Bearer|Basic)[ \t]+)?[^\s,;`&]+/iy;
+  let result = "";
+  let offset = 0;
+  for (let key = keys.exec(text); key; key = keys.exec(text)) {
+    if (!key[1] || !isSecretKey(key[1])) continue;
+    value.lastIndex = keys.lastIndex;
+    if (!value.test(text)) continue;
+    result += `${text.slice(offset, keys.lastIndex)}••••••`;
+    offset = value.lastIndex;
+    keys.lastIndex = offset;
+  }
+  return (result + text.slice(offset)).replace(/\bBearer[ \t]+[^\s"'`]+/gi, "Bearer ••••••");
+}

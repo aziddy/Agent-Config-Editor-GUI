@@ -11,10 +11,14 @@ import type {
   CodexSettings,
   CodexSkillInvocation,
   DirEntryInfo,
+  ExtractionFilter,
   FileText,
   FrontmatterChange,
   JsonValue,
   LoadMap,
+  MemoryOutput,
+  MemoryRunPage,
+  MemoryStore,
   Scope,
   Snapshot,
   TomlText,
@@ -68,6 +72,14 @@ export type NewEntityKind = "skill" | "subAgent" | "slashCommand";
  */
 export type AceRpc = {
   scan_all: { args: Record<string, never>; result: Snapshot };
+  list_memory_runs: {
+    args: { store: MemoryStore; filter: ExtractionFilter; offset: number; search: string };
+    result: MemoryRunPage | null;
+  };
+  get_memory_output: {
+    args: { store: MemoryStore; threadId: string; generatedAt: number };
+    result: MemoryOutput | null;
+  };
   list_automation_runs: {
     args: { id: string; cursor?: string | null };
     result: AutomationRunPage;
