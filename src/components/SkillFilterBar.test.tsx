@@ -181,7 +181,7 @@ it("distinguishes disagreements from unreadable policies in the shared skill lis
   expect(screen.getByRole("status").textContent).toBe("2 skills match");
   expect(screen.getByText("codex-only")).toBeTruthy();
   expect(screen.getByText("frontmatter-only")).toBeTruthy();
-  expect(screen.getAllByText("Mixed", { selector: "button span" })).toHaveLength(2);
+  expect(screen.getAllByText("Implicit: mixed", { selector: "button span" })).toHaveLength(2);
   await choose("Implicit invocation", "unknown");
   expect(screen.getByRole("status").textContent).toBe("2 skills match");
   expect(screen.getByText("bad-yaml")).toBeTruthy();
@@ -189,6 +189,7 @@ it("distinguishes disagreements from unreadable policies in the shared skill lis
   await choose("Implicit invocation", "allowed");
   expect(screen.getByRole("status").textContent).toBe("1 skill matches");
   expect(screen.getByText("both")).toBeTruthy();
+  expect(screen.getByText("Implicit: on", { selector: "button span" })).toBeTruthy();
 });
 
 it("previews each shared policy independently and leaves both switches untouched on cancel", async () => {
@@ -406,6 +407,8 @@ it("combines visible controls with the skill list, result count, and stable side
   expect(screen.getByRole("status").textContent).toBe("6 skills match");
   await choose("Implicit invocation", "blocked");
   expect(screen.getByRole("status").textContent).toBe("3 skills match");
+  expect(screen.getAllByText("Implicit: off", { selector: "button span" })).toHaveLength(3);
+  expect(screen.queryByText("Implicit: on")).toBeNull();
   expect(screen.queryByText("Automatic")).toBeNull();
   expect(screen.getByText("Claude manual")).toBeTruthy();
   expect(within(screen.getByRole("button", { name: "Skills" })).getByText("6")).toBeTruthy();
@@ -426,6 +429,7 @@ it("offers unknown invocation and Claude's absent enable switch as distinct filt
   await choose("Implicit invocation", "unknown");
   expect(screen.getByText("Unreadable")).toBeTruthy();
   expect(screen.getByRole("status").textContent).toBe("1 skill matches");
+  expect(screen.getByText("Implicit: unknown", { selector: "button span" })).toBeTruthy();
   await choose("Implicit invocation", "all");
   await choose("Enabled state", "notApplicable");
   expect(screen.getByText("Claude manual")).toBeTruthy();
