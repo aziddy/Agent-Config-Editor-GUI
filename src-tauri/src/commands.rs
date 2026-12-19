@@ -37,11 +37,20 @@ pub async fn list_memory_runs(
     search: String,
 ) -> AppResult<Option<MemoryRunPage>> {
     let homes = state.homes.clone();
+    let history = state.consolidations.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        codex::memory_runs::list_runs(&homes, store, filter, offset, &search)
+        codex::memory_runs::list_runs(&homes, &history, store, filter, offset, &search)
     })
     .await
     .map_err(|_| AppError::conflict("Memory run reader could not finish"))?
+}
+
+#[tauri::command]
+pub fn preview_save_consolidations(
+    state: State<'_, AppState>,
+    store: MemoryStore,
+) -> AppResult<WritePlan> {
+    actions::plan_save_consolidations(&state.homes, &state.consolidations, store)
 }
 
 #[tauri::command]

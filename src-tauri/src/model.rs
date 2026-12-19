@@ -496,6 +496,34 @@ pub struct MemoryJob {
     pub has_error: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConsolidationStatus {
+    Done,
+    Error,
+    Running,
+    Expired,
+    Unknown,
+}
+
+/// Metadata only. A queue entry without a start time is not an attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConsolidationRun {
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub status: ConsolidationStatus,
+    pub selected_count: Option<usize>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsolidationHistory {
+    pub runs: Vec<ConsolidationRun>,
+    pub unsaved: bool,
+    pub warning: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryExtraction {
@@ -513,6 +541,8 @@ pub struct MemoryRunPage {
     pub store: MemoryStore,
     pub stores: Vec<MemoryStore>,
     pub consolidation: Option<MemoryJob>,
+    pub history: ConsolidationHistory,
+    pub saved_since_success: Option<usize>,
     pub selected_count: usize,
     pub summary_path: Option<String>,
     pub memory_path: Option<String>,

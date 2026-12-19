@@ -1,17 +1,22 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DiffDialog } from "@/components/DiffDialog";
+import { queryKeys } from "@/lib/queries";
 import type { MemoryJob, MemoryRunPage } from "@/lib/types";
-import { MemoryRunsButton } from "./MemoryRuns";
+import { usePlanStore } from "@/state/planStore";
+import { useUiStore } from "@/state/uiStore";
+import { MemoryRunsScreen } from "./MemoryRunsScreen";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@/lib/rpc", () => ({ rpc: invoke }));
 
+const finish = Math.floor(Date.now() / 1000) - 1200;
 const job: MemoryJob = {
   status: "done",
-  startedAt: 1_797_643_860,
-  finishedAt: 1_797_644_191,
+  startedAt: finish - 331,
+  finishedAt: finish,
   retryAt: null,
   hasError: false,
 };
@@ -19,6 +24,15 @@ const page: MemoryRunPage = {
   store: "v1",
   stores: ["v1", "v2"],
   consolidation: { ...job, status: "pending" },
+  history: {
+    runs: [
+      { status: "done", startedAt: finish - 331, finishedAt: finish, selectedCount: 1 },
+      { status: "error", startedAt: finish - 580, finishedAt: finish - 410, selectedCount: null },
+    ],
+    unsaved: true,
+    warning: null,
+  },
+  savedSinceSuccess: 2,
   summaryPath: "/codex/memories/memory_summary.md",
   memoryPath: "/codex/memories/MEMORY.md",
   selectedCount: 1,
@@ -54,18 +68,24 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  usePlanStore.getState().finish(null);
+  useUiStore.setState(useUiStore.getInitialState(), true);
   invoke.mockReset();
 });
 
-function open() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function open(readOnly = false) {
+  useUiStore.setState({ nav: "memoryRuns" });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(queryKeys.snapshot, { homes: { codexHome: "/codex", readOnly } });
+  client.setQueryData(queryKeys.codexSettings("/codex/config.toml"), {
+    values: { memories: { version: "v1" } },
+  });
   render(
     <QueryClientProvider client={client}>
-      <MemoryRunsButton />
+      <MemoryRunsScreen />
+      <DiffDialog />
     </QueryClientProvider>,
   );
-  expect(invoke).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "View memory runs" }));
 }
 
 it("separates a pending job from its previous finish and reads just the expanded output", async () => {
@@ -75,7 +95,12 @@ it("separates a pending job from its previous finish and reads just the expanded
   });
   open();
   await screen.findByText("Pending");
-  expect(screen.getByText(/Last run completed/).textContent).toContain("5m 31s");
+  const card = within(screen.getByRole("region", { name: "Consolidation" }));
+  expect(card.getByText("Last success")).toBeTruthy();
+  expect(card.getByText("5m 31s")).toBeTruthy();
+  expect(card.getByText(/Work is queued.*6 hours/)).toBeTruthy();
+  expect(card.getByText("2 extractions")).toBeTruthy();
+  expect(card.getByText(new Date((finish + 21600) * 1000).toLocaleString())).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /thread-2/ }));
   expect(screen.getByText(/kept no output/)).toBeTruthy();
   expect(invoke).toHaveBeenCalledTimes(1);
@@ -92,10 +117,73 @@ it("separates a pending job from its previous finish and reads just the expanded
   expect(invoke).toHaveBeenCalledTimes(2);
 });
 
+it("lists observed attempts separately and previews a history save before applying it", async () => {
+  const plan = {
+    path: "/data/consolidations/store.json",
+    description: "Save consolidation history",
+    newText: "[]",
+    unifiedDiff: "+[]",
+    extraFiles: [],
+    warnings: [],
+  };
+  invoke
+    .mockResolvedValueOnce(page)
+    .mockResolvedValueOnce(plan)
+    .mockResolvedValueOnce(plan)
+    .mockResolvedValueOnce({ path: plan.path })
+    .mockImplementation(async (op) => {
+      if (op === "scan_all") return { homes: { codexHome: "/codex", readOnly: false } };
+      return { ...page, history: { ...page.history, unsaved: false } };
+    });
+  open();
+  fireEvent.click(await screen.findByRole("tab", { name: "Consolidations · 2" }));
+  const list = within(screen.getByRole("region", { name: "Consolidation history" }));
+  expect(list.getAllByRole("row")).toHaveLength(3);
+  expect(list.getByText("Completed")).toBeTruthy();
+  expect(list.getByText("Failed")).toBeTruthy();
+  expect(list.queryByText("Pending")).toBeNull();
+  expect(screen.queryByLabelText("Filter extractions")).toBeNull();
+  const save = screen.getByRole("button", { name: "Save history…" }) as HTMLButtonElement;
+  fireEvent.click(save);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  expect(invoke).toHaveBeenLastCalledWith("preview_save_consolidations", { store: "v1" });
+  expect(invoke).toHaveBeenCalledTimes(2);
+  fireEvent.click(save);
+  fireEvent.click(await screen.findByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(save.disabled).toBe(true));
+  expect(invoke).toHaveBeenCalledWith("apply_write_plan", { plan });
+});
+
+it("shows an empty history for a first pending job and hides saving in read-only mode", async () => {
+  invoke.mockResolvedValueOnce({
+    ...page,
+    selectedCount: 0,
+    savedSinceSuccess: null,
+    consolidation: { ...job, status: "pending", startedAt: null, finishedAt: null },
+    history: { runs: [], warning: null, unsaved: false },
+  });
+  open(true);
+  fireEvent.click(await screen.findByRole("tab", { name: "Consolidations · 0" }));
+  expect(screen.getByText("None recorded")).toBeTruthy();
+  expect(screen.getByText("Now")).toBeTruthy();
+  expect(screen.getByText(/No consolidation attempts/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save history…" })).toBeNull();
+});
+
 it("filters the whole store, pages through jobs and previews current files without a write", async () => {
   invoke.mockImplementation(async (op, args) => {
     if (op === "get_file_text") return { text: "## Consolidated summary" };
-    if (args.store === "v2") return { ...page, store: "v2", consolidation: null, extractions: [], total: 0 };
+    if (args.store === "v2")
+      return {
+        ...page,
+        store: "v2",
+        consolidation: null,
+        extractions: [],
+        total: 0,
+        history: { runs: [], warning: null, unsaved: false },
+        selectedCount: 0,
+        savedSinceSuccess: null,
+      };
     if (args.filter === "selected") return { ...page, extractions: page.extractions.slice(0, 1), total: 1 };
     return args.offset ? { ...page, extractions: [{ ...page.extractions[1], title: "Older chat" }] } : page;
   });
@@ -118,6 +206,7 @@ it("filters the whole store, pages through jobs and previews current files witho
     }),
   );
   await screen.findByText("Release checks");
+  fireEvent.click(screen.getByRole("tab", { name: /Consolidations/ }));
   fireEvent.click(screen.getByRole("button", { name: /last successful consolidation/ }));
   await waitFor(() => expect(screen.queryByText("thread-2")).toBeNull());
   expect(invoke).toHaveBeenLastCalledWith("list_memory_runs", {
@@ -151,6 +240,4 @@ it("recovers from a read failure and explains removed output", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
   fireEvent.click(await screen.findByRole("button", { name: /Release checks/ }));
   await screen.findByText(/output changed or was removed/);
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });

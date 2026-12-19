@@ -66,15 +66,21 @@ Click a card to see why it is or isn't sent, how it combines with the others, an
 
 The map is worked out from the files on disk and never launches an agent. Codex follows the rules of Codex CLI 0.178: the project root, config layers, trust, the `AGENTS.md` chain with its 32 KiB budget, skills and subagent roles. Run `codex debug prompt-input` in the start folder to see the exact prompt. Claude Code follows its documentation for `CLAUDE.md`, imports, rules, auto memory, settings, skills and subagents. Three lookups are not documented, so the map assumes them and says so when one applies: `.mcp.json` and `.claude/commands` in a folder above the start folder are read like `.claude/skills`, and `.claude/rules` in a folder above it like `CLAUDE.md`. The text built into each agent can't be read from disk, so its size is not shown.
 
+## Memory Runs
+
+Open **Memory Runs** in the sidebar below **Codex Settings**, or choose **View memory runs** on a **Core Codex** memory file. Switch stores if both v1 and v2 exist. **Extractions** shows the latest attempt per chat. Find a chat by name or ID and expand its row to see timing, a summary and any saved notes. Codex can prune older notes and omits model names and transcripts from the job records.
+
+**Pending** means Codex has queued work. The previous attempt can still supply the last success time. **Next eligible** shows the earliest time Codex can try again, based on the [six-hour wait after success](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/state/src/runtime/memories.rs) or a recorded retry time. The actual start depends on the next Codex check. The page also counts saved extractions generated since the last observed success and links to the latest selection and current memory files.
+
+**Consolidations** lists the attempts the editor has seen, newest first. Codex overwrites one job record per store. The editor reads it on opening, every two minutes while running and when refreshing the page. Attempts overwritten between checks or while the editor is closed can be missing. The editor never starts jobs or updates Codex's databases.
+
+Use **Save history…** to preview and save finished attempts across restarts. The editor stores only times, outcomes and selected chat counts in its own data directory (under `$ACE_HOME/.ace/consolidations` in a sandbox). New observations stay in memory until you save them. Saving is unavailable in read-only mode.
+
 ## How edits work
 
 **Codex Settings** edits your user-level `config.toml`. Each setting has a short explanation. Click its label or question mark for details, the TOML key, the default and any numeric limits. Press Escape or click outside to close the explanation. Help works offline and in read-only mode. Flags outside the bundled catalog may have only a compatibility note.
 
 Search by label, TOML key or words in the explanations, use **Overrides only** to review explicit settings, or expand **Advanced** within a card. Search includes collapsed settings. The picker beside a model, provider, reasoning effort or tier shows suggestions and the text box accepts custom values.
-
-In **Codex Settings → Memories**, choose **View memory runs** below the two model settings. The same button appears on **Core Codex** memory files. Find a chat by name or ID and expand its extraction to see timing, a summary and any saved notes. The consolidation section shows the current job, the chats selected at the last successful consolidation and the current memory files. Use the store picker if both v1 and v2 exist.
-
-This view reads the local Codex databases without starting jobs or changing settings. Codex keeps the latest extraction attempt per chat and one consolidation record per store. A pending consolidation can still show the previous attempt's times. These records omit model names and transcripts. Codex can also prune older notes.
 
 Unset controls show the Codex default. Overridden controls keep that baseline visible underneath. Changing a model or context window updates related hints immediately. For example, the bundled GPT-6.3 Astra profile starts with 272,000 tokens and normally compacts at 244,800. Reset removes the key on save. Viewing the page and recalculating hints never write defaults. **Save…** previews your edited fields together in one diff. Structured policies, provider credentials and other custom TOML remain in **Codex Config**.
 

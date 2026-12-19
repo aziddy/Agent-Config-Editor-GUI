@@ -5,13 +5,14 @@ import { Input } from "@/components/ui/input";
 import { KIND_LABELS } from "@/lib/entities";
 import { queryKeys, useSnapshot } from "@/lib/queries";
 import { cn } from "@/lib/utils";
-import { useUiStore } from "@/state/uiStore";
+import { isEntityNav, useUiStore } from "@/state/uiStore";
 
 const PAGE_TITLES = {
   projects: "Projects",
   loadMap: "Load map",
   codexConfig: "Codex Config",
   codexSettings: "Codex Settings",
+  memoryRuns: "Memory Runs",
   settings: "Settings",
 };
 
@@ -34,12 +35,7 @@ export function TopBar({
   const toggleEntityList = useUiStore((s) => s.toggleEntityList);
   const qc = useQueryClient();
   const snapshot = useSnapshot();
-  const isEntityKind =
-    nav !== "projects" &&
-    nav !== "loadMap" &&
-    nav !== "settings" &&
-    nav !== "codexConfig" &&
-    nav !== "codexSettings";
+  const isEntityKind = isEntityNav(nav);
   const title = isEntityKind ? KIND_LABELS[nav].plural : PAGE_TITLES[nav];
   const sidebarLabel = sidebarCollapsed ? "Expand navigation" : "Collapse navigation";
   const listLabel = entityListCollapsed ? "Expand item list" : "Collapse item list";
@@ -107,21 +103,23 @@ export function TopBar({
           </Button>
         )}
         {actions}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 gap-1 px-2 text-xs xl:px-3"
-          onClick={() => {
-            void qc.invalidateQueries({ queryKey: queryKeys.snapshot });
-            void qc.invalidateQueries({ queryKey: queryKeys.loadMaps });
-          }}
-          disabled={snapshot.isFetching}
-          title="Rescan configuration"
-          aria-label="Rescan configuration"
-        >
-          <RefreshCw className={cn("h-3.5 w-3.5", snapshot.isFetching && "animate-spin")} />
-          <span className="hidden xl:inline">Rescan</span>
-        </Button>
+        {nav !== "memoryRuns" && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 gap-1 px-2 text-xs xl:px-3"
+            onClick={() => {
+              void qc.invalidateQueries({ queryKey: queryKeys.snapshot });
+              void qc.invalidateQueries({ queryKey: queryKeys.loadMaps });
+            }}
+            disabled={snapshot.isFetching}
+            title="Rescan configuration"
+            aria-label="Rescan configuration"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", snapshot.isFetching && "animate-spin")} />
+            <span className="hidden xl:inline">Rescan</span>
+          </Button>
+        )}
       </div>
     </div>
   );

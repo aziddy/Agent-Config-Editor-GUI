@@ -18,6 +18,7 @@ pub mod agents;
 pub mod automation_runs;
 pub mod automations;
 pub mod config_toml;
+pub mod consolidations;
 mod history_db;
 pub mod hooks;
 pub mod memory_runs;

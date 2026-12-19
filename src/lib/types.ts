@@ -277,6 +277,19 @@ export interface MemoryJob {
   hasError: boolean;
 }
 
+export interface ConsolidationRun {
+  startedAt: number;
+  finishedAt: number | null;
+  status: "done" | "error" | "running" | "expired" | "unknown";
+  selectedCount: number | null;
+}
+
+export interface ConsolidationHistory {
+  runs: ConsolidationRun[];
+  unsaved: boolean;
+  warning: string | null;
+}
+
 export interface MemoryExtraction {
   threadId: string;
   title: string | null;
@@ -290,6 +303,8 @@ export interface MemoryRunPage {
   store: MemoryStore;
   stores: MemoryStore[];
   consolidation: MemoryJob | null;
+  history: ConsolidationHistory;
+  savedSinceSuccess: number | null;
   selectedCount: number;
   summaryPath: string | null;
   memoryPath: string | null;

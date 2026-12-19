@@ -3,6 +3,7 @@ import {
   type AgentFilter,
   DEFAULT_SKILL_FILTERS,
   hasSkillFilters,
+  KIND_LABELS,
   type LocationFilter,
   MEMORY_SOURCE_AGENTS,
   type SkillFilters,
@@ -11,7 +12,19 @@ import {
 import { DOCK_DEFAULT_WIDTH, DOCK_MIN_WIDTH } from "@/lib/loadMap";
 import type { Agent, EntityKind, MemorySource } from "@/lib/types";
 
-export type NavKind = EntityKind | "projects" | "loadMap" | "codexConfig" | "codexSettings" | "settings";
+export type NavKind =
+  | EntityKind
+  | "projects"
+  | "loadMap"
+  | "codexConfig"
+  | "codexSettings"
+  | "memoryRuns"
+  | "settings";
+
+export function isEntityNav(nav: NavKind): nav is EntityKind {
+  return nav in KIND_LABELS;
+}
+
 export type DetailTab = "overview" | "runs" | "editor";
 export type NavigationGuard = () => boolean | Promise<boolean>;
 
@@ -206,14 +219,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         selectedId: null,
         search: "",
         detailTab: "overview",
-        entityListCollapsed:
-          nav !== "projects" &&
-          nav !== "loadMap" &&
-          nav !== "settings" &&
-          nav !== "codexConfig" &&
-          nav !== "codexSettings"
-            ? false
-            : s.entityListCollapsed,
+        entityListCollapsed: isEntityNav(nav) ? false : s.entityListCollapsed,
       })),
     );
   },

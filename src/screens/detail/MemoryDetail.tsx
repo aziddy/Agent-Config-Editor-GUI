@@ -1,3 +1,4 @@
+import { History } from "lucide-react";
 import { InfoRow } from "@/components/FieldRow";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { PathActions } from "@/components/PathActions";
@@ -7,7 +8,7 @@ import { MEMORY_SOURCE_LABELS, scopeKey, scopeLabel } from "@/lib/entities";
 import { describeError } from "@/lib/errors";
 import { useFileText } from "@/lib/queries";
 import type { MemoryFile } from "@/lib/types";
-import { MemoryRunsButton } from "./MemoryRuns";
+import { useUiStore } from "@/state/uiStore";
 
 export function MemoryDetail({
   memory,
@@ -16,6 +17,7 @@ export function MemoryDetail({
   memory: MemoryFile;
   onOpenFile: (path: string) => void;
 }) {
+  const setNav = useUiStore((s) => s.setNav);
   const path = memory.paths[0] ?? memory.file;
   const file = useFileText(path);
   const managed = memory.scopes.some((scope) => scope.type === "managed");
@@ -66,7 +68,17 @@ export function MemoryDetail({
             {managed ? "View source" : memory.category === "memory" ? "Edit memory" : "Edit instructions"}
           </Button>
           <PathActions path={path} />
-          {memory.source === "codexMemory" && <MemoryRunsButton />}
+          {memory.source === "codexMemory" && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 text-xs"
+              onClick={() => void setNav("memoryRuns")}
+            >
+              <History className="h-3.5 w-3.5" /> View memory runs
+            </Button>
+          )}
         </div>
       </div>
       <div className="border-t pt-4">

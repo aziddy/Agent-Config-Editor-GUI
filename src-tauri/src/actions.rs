@@ -331,6 +331,32 @@ fn note_write_target(plan: &mut WritePlan, p: &Path, target: Option<PathBuf>) ->
     Ok(())
 }
 
+/// Keep optional history in the editor's own data directory. Never update Codex's database.
+pub fn plan_save_consolidations(
+    homes: &Homes,
+    history: &crate::codex::consolidations::Consolidations,
+    store: crate::model::MemoryStore,
+) -> AppResult<WritePlan> {
+    let (path, text, base_hash) = history.archive(homes, store)?;
+    let target = fsutil::resolve_write_path(&path)?;
+    let mut plan = build(PlanInput {
+        homes,
+        path: &target,
+        mutation: if base_hash.is_some() {
+            Mutation::RawText
+        } else {
+            Mutation::CreateFile
+        },
+        description: "Save consolidation history".into(),
+        base_hash,
+        text: Some(text),
+        mode: Some(0o600),
+        extra_files: vec![],
+    })?;
+    note_write_target(&mut plan, &path, Some(target))?;
+    Ok(plan)
+}
+
 pub fn plan_save_file_text(
     homes: &Homes,
     path: &str,
