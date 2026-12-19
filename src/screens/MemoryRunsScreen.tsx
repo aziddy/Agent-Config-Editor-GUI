@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, Clock, FileText, RefreshCw, Save } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { PathActions } from "@/components/PathActions";
 import { TopBar } from "@/components/TopBar";
@@ -523,6 +523,11 @@ function ExtractionList({ page, pending }: { page: MemoryRunPage; pending: boole
   );
 }
 
+// Avoid parsing a large MEMORY.md again when unrelated run or snapshot data refreshes.
+const MaskedMarkdown = memo(function MaskedMarkdown({ text }: { text: string }) {
+  return <MarkdownContent text={maskTextSecrets(text)} />;
+});
+
 function ExtractionDetail({ store, run }: { store: MemoryStore; run: MemoryExtraction }) {
   const { threadId, job, generatedAt } = run;
   const { data, error, isLoading } = useQuery({
@@ -569,7 +574,7 @@ function ExtractionDetail({ store, run }: { store: MemoryStore; run: MemoryExtra
               </Button>
             )}
           </div>
-          <MarkdownContent text={maskTextSecrets(raw || !data.summary ? data.rawMemory : data.summary)} />
+          <MaskedMarkdown text={raw || !data.summary ? data.rawMemory : data.summary} />
         </>
       )}
     </div>
@@ -578,7 +583,6 @@ function ExtractionDetail({ store, run }: { store: MemoryStore; run: MemoryExtra
 
 function CurrentFile({ path, onBack }: { path: string; onBack: () => void }) {
   const file = useFileText(path);
-  const text = file.data && maskTextSecrets(file.data.text);
   return (
     <>
       <div className="flex items-center gap-2 border-b pb-2">
@@ -595,12 +599,10 @@ function CurrentFile({ path, onBack }: { path: string; onBack: () => void }) {
           <p role="alert" className="text-destructive">
             {describeError(file.error)}
           </p>
-        ) : text === undefined ? (
+        ) : !file.data ? (
           <p role="status">Loading file…</p>
-        ) : text.length > 64 * 1024 ? (
-          <pre className="whitespace-pre-wrap text-xs">{text}</pre>
         ) : (
-          <MarkdownContent text={text} />
+          <MaskedMarkdown text={file.data.text} />
         )}
       </div>
     </>

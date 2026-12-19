@@ -230,6 +230,30 @@ it("filters the whole store, pages through jobs and previews current files witho
   expect(screen.getByText("No matching extractions.")).toBeTruthy();
 });
 
+it("previews the entire MEMORY.md as masked Markdown even above 64 KiB", async () => {
+  const text = [
+    "# Task Group: Release checks",
+    "## Task 1: Verify packaging",
+    "- Run **tests** before packaging.\n- Use `pnpm build`.",
+    "Release notes. ".repeat(5000),
+    "### Reusable knowledge",
+    "API_TOKEN=private-value",
+  ].join("\n\n");
+  invoke.mockResolvedValueOnce(page).mockResolvedValueOnce({ text });
+  open(true);
+  fireEvent.click(await screen.findByRole("button", { name: "MEMORY.md" }));
+  await screen.findByRole("heading", { level: 1, name: "Task Group: Release checks" });
+  expect(invoke).toHaveBeenLastCalledWith("get_file_text", { path: page.memoryPath });
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByText("tests").tagName).toBe("STRONG");
+  expect(screen.getByText("pnpm build").tagName).toBe("CODE");
+  expect(screen.getByRole("heading", { level: 3, name: "Reusable knowledge" })).toBeTruthy();
+  expect(screen.getByText("API_TOKEN=••••••")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("private-value");
+  fireEvent.click(screen.getByRole("button", { name: "Back to runs" }));
+  expect(screen.getByText("Pending")).toBeTruthy();
+});
+
 it("recovers from a read failure and explains removed output", async () => {
   invoke
     .mockRejectedValueOnce(new Error("Database busy"))
