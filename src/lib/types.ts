@@ -265,6 +265,44 @@ export interface AutomationRunPage {
   warnings: string[];
 }
 
+export type MemoryStore = "v1" | "v2";
+export type ExtractionFilter = "all" | "saved" | "selected" | "failed" | "running";
+
+/** Unix seconds. Pending consolidation can retain a previous attempt's timestamps. */
+export interface MemoryJob {
+  status: string;
+  startedAt: number | null;
+  finishedAt: number | null;
+  retryAt: number | null;
+  hasError: boolean;
+}
+
+export interface MemoryExtraction {
+  threadId: string;
+  title: string | null;
+  job: MemoryJob;
+  generatedAt: number | null;
+  selected: boolean;
+  changedSinceSelection: boolean;
+}
+
+export interface MemoryRunPage {
+  store: MemoryStore;
+  stores: MemoryStore[];
+  consolidation: MemoryJob | null;
+  selectedCount: number;
+  summaryPath: string | null;
+  memoryPath: string | null;
+  extractions: MemoryExtraction[];
+  total: number;
+  pageSize: number;
+}
+
+export interface MemoryOutput {
+  summary: string;
+  rawMemory: string;
+}
+
 export interface RunConversationItem {
   id: string;
   position: number;

@@ -467,6 +467,67 @@ pub struct AutomationRunPage {
     pub warnings: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryStore {
+    V1,
+    V2,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExtractionFilter {
+    All,
+    Saved,
+    Selected,
+    Failed,
+    Running,
+}
+
+/// Codex records these timestamps in Unix seconds. A pending consolidation can
+/// retain the previous attempt's timestamps and failure flag.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryJob {
+    pub status: String,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub retry_at: Option<i64>,
+    pub has_error: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryExtraction {
+    pub thread_id: String,
+    pub title: Option<String>,
+    pub job: MemoryJob,
+    pub generated_at: Option<i64>,
+    pub selected: bool,
+    pub changed_since_selection: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryRunPage {
+    pub store: MemoryStore,
+    pub stores: Vec<MemoryStore>,
+    pub consolidation: Option<MemoryJob>,
+    pub selected_count: usize,
+    pub summary_path: Option<String>,
+    pub memory_path: Option<String>,
+    pub extractions: Vec<MemoryExtraction>,
+    pub total: usize,
+    pub page_size: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryOutput {
+    pub summary: String,
+    pub raw_memory: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunItemKind {

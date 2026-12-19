@@ -1,6 +1,7 @@
 //! Indexed history reader with an incremental JSONL fallback for older Codex releases.
 
-use super::automation_runs::{app_databases, columns, db_error, open_read_only, PAGE_SIZE};
+use super::automation_runs::{app_databases, PAGE_SIZE};
+use super::history_db::{columns, db_error, open_read_only, versioned_databases};
 use super::run_activity::{self, item_kind, label};
 use crate::error::{AppError, AppResult};
 use crate::fsutil::Homes;
@@ -28,31 +29,6 @@ enum ItemRef {
 
 fn reference(item: ItemRef) -> String {
     serde_json::to_string(&item).expect("item references contain only strings/numbers")
-}
-
-fn versioned_databases(homes: &Homes, prefix: &str) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    for root in [&homes.codex_home, &homes.codex_home.join("sqlite")] {
-        let Ok(entries) = fs::read_dir(root) else {
-            continue;
-        };
-        let mut versions: Vec<_> = entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| {
-                let name = entry.file_name();
-                let version = name
-                    .to_str()?
-                    .strip_prefix(prefix)?
-                    .strip_suffix(".sqlite")?
-                    .parse::<u32>()
-                    .ok()?;
-                entry.path().is_file().then_some((version, entry.path()))
-            })
-            .collect();
-        versions.sort_by_key(|entry| std::cmp::Reverse(entry.0));
-        paths.extend(versions.into_iter().map(|(_, path)| path));
-    }
-    paths
 }
 
 fn history_database(

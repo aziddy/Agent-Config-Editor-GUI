@@ -8,8 +8,8 @@ use crate::fsutil::{self, display, read_text_with_meta};
 use crate::model::{
     Agent, AppSettings, ApplyResult, AutomationRunActivity, AutomationRunConversation,
     AutomationRunPage, BackupInfo, CodexMcpRuntime, CodexSettingChange, CodexSettings,
-    CodexSkillInvocation, DirEntryInfo, FileText, FrontmatterChange, LoadMap, Scope, Snapshot,
-    TomlText, WritePlan,
+    CodexSkillInvocation, DirEntryInfo, ExtractionFilter, FileText, FrontmatterChange, LoadMap,
+    MemoryOutput, MemoryRunPage, MemoryStore, Scope, Snapshot, TomlText, WritePlan,
 };
 use crate::writeplan::{self, ApplyCtx};
 use crate::{claude, codex, loadmap, scan, settings, AppState};
@@ -26,6 +26,37 @@ fn settings_of(state: &State<'_, AppState>) -> AppResult<AppSettings> {
         .lock()
         .map_err(|_| AppError::conflict("settings lock poisoned"))?
         .clone())
+}
+
+#[tauri::command]
+pub async fn list_memory_runs(
+    state: State<'_, AppState>,
+    store: MemoryStore,
+    filter: ExtractionFilter,
+    offset: u32,
+    search: String,
+) -> AppResult<Option<MemoryRunPage>> {
+    let homes = state.homes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        codex::memory_runs::list_runs(&homes, store, filter, offset, &search)
+    })
+    .await
+    .map_err(|_| AppError::conflict("Memory run reader could not finish"))?
+}
+
+#[tauri::command]
+pub async fn get_memory_output(
+    state: State<'_, AppState>,
+    store: MemoryStore,
+    thread_id: String,
+    generated_at: i64,
+) -> AppResult<Option<MemoryOutput>> {
+    let homes = state.homes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        codex::memory_runs::output(&homes, store, &thread_id, generated_at)
+    })
+    .await
+    .map_err(|_| AppError::conflict("Memory output reader could not finish"))?
 }
 
 #[tauri::command]

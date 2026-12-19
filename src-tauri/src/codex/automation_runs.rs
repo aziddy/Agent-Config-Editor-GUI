@@ -1,44 +1,18 @@
 //! Read-only access to Codex desktop automation history. No app-server calls or write plans.
 
+use super::history_db::{columns, db_error, open_read_only};
 use super::run_history;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::fsutil::Homes;
 use crate::model::{
     AutomationRun, AutomationRunActivity, AutomationRunConversation, AutomationRunPage,
 };
-use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use toml_edit::DocumentMut;
 
 pub(super) const PAGE_SIZE: usize = 50;
-
-pub(super) fn db_error(error: rusqlite::Error, path: &Path) -> AppError {
-    // SQLite errors contain schema/path information, never the selected row contents.
-    AppError::new(ErrorCode::Io, format!("Cannot read Codex history: {error}")).with_path(path)
-}
-
-pub(super) fn open_read_only(path: &Path) -> AppResult<Connection> {
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| db_error(e, path))?;
-    connection
-        .busy_timeout(Duration::from_secs(1))
-        .and_then(|()| connection.execute_batch("PRAGMA query_only = ON;"))
-        .map_err(|e| db_error(e, path))?;
-    Ok(connection)
-}
-
-pub(super) fn columns(connection: &Connection, table: &str) -> rusqlite::Result<HashSet<String>> {
-    // All callers supply a fixed, internal table name.
-    let mut statement = connection.prepare(&format!("PRAGMA table_info({table})"))?;
-    let rows = statement.query_map([], |row| row.get(1))?;
-    rows.collect()
-}
 
 fn automation_identity(homes: &Homes, id: &str) -> AppResult<String> {
     let path = id

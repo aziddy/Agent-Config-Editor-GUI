@@ -115,6 +115,8 @@ function view({
       case "get_codex_settings":
         if (failRead) throw new Error("Invalid TOML");
         return data;
+      case "list_memory_runs":
+        return null;
       case "get_file_text":
         return {
           path,
@@ -210,6 +212,31 @@ it("shows the expanded cards and unset options without writing defaults", async 
   expect(invoke).toHaveBeenCalledWith("get_codex_settings", {});
   expect(invoke.mock.calls.every(([op]) => !op.startsWith("preview_") && op !== "apply_write_plan")).toBe(
     true,
+  );
+});
+
+it("opens memory runs beside the filtered models without saving or losing a draft", async () => {
+  view({ values: { memories: { version: "v2" } } });
+  await model();
+  fireEvent.change(screen.getByLabelText("Search Codex settings"), { target: { value: "extraction model" } });
+  const extraction = screen.getByLabelText("Memory extraction model") as HTMLInputElement;
+  fireEvent.change(extraction, { target: { value: "new-model" } });
+  expect(invoke.mock.calls.some(([op]) => op === "list_memory_runs")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "View memory runs" }));
+  const runs = await screen.findByRole("dialog", { name: "Codex memory runs" });
+  await within(runs).findByText(/No local Codex memory database/);
+  expect(invoke).toHaveBeenCalledWith("list_memory_runs", {
+    store: "v2",
+    filter: "all",
+    offset: 0,
+    search: "",
+  });
+  fireEvent.keyDown(runs, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(extraction.value).toBe("new-model");
+  expect(saveButton().disabled).toBe(false);
+  expect(invoke.mock.calls.some(([op]) => op.startsWith("preview_") || op === "apply_write_plan")).toBe(
+    false,
   );
 });
 

@@ -7,6 +7,7 @@ import { MEMORY_SOURCE_LABELS, scopeKey, scopeLabel } from "@/lib/entities";
 import { describeError } from "@/lib/errors";
 import { useFileText } from "@/lib/queries";
 import type { MemoryFile } from "@/lib/types";
+import { MemoryRunsButton } from "./MemoryRuns";
 
 export function MemoryDetail({
   memory,
@@ -65,6 +66,7 @@ export function MemoryDetail({
             {managed ? "View source" : memory.category === "memory" ? "Edit memory" : "Edit instructions"}
           </Button>
           <PathActions path={path} />
+          {memory.source === "codexMemory" && <MemoryRunsButton />}
         </div>
       </div>
       <div className="border-t pt-4">

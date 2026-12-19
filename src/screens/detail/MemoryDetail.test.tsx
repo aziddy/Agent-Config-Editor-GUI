@@ -52,6 +52,7 @@ describe("memory detail", () => {
     expect(screen.getByText(/Last remembered fact/)).toBeTruthy();
     expect(screen.getByText(/::archive-thread/)).toBeTruthy();
     expect(screen.getByText("/profile/memories/MEMORY.md")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "View memory runs" })).toBeTruthy();
     expect(screen.getByText("/shared/MEMORY.md")).toBeTruthy();
     expect(invoke).toHaveBeenCalledWith("get_file_text", { path: "/profile/memories/MEMORY.md" });
     fireEvent.click(screen.getByRole("button", { name: "Edit memory" }));
@@ -91,6 +92,7 @@ describe("memory detail", () => {
     });
     const { client } = view({ ...memory, source: "claudeProject", agents: ["claude"] });
     await screen.findByText("Claude's saved memory");
+    expect(screen.queryByRole("button", { name: "View memory runs" })).toBeNull();
     expect(screen.queryByText(/Codex may regenerate/)).toBeNull();
     client.clear();
   });
