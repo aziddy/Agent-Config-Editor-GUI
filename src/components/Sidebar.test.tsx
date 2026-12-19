@@ -95,6 +95,16 @@ it("expands source subitems with stable counts and configured-path tooltips", as
   expect(within(screen.getByRole("button", { name: "Claude project memories" })).getByText("0")).toBeTruthy();
 });
 
+it("keeps Memory Runs available on the collapsed sidebar", async () => {
+  view();
+  act(() => useUiStore.getState().toggleSidebar());
+  await click("Memory Runs");
+  const button = screen.getByRole("button", { name: "Memory Runs" });
+  expect(button.title).toBe("Memory Runs");
+  expect(button.getAttribute("aria-current")).toBe("page");
+  expect(useUiStore.getState().nav).toBe("memoryRuns");
+});
+
 it("guards source navigation and returns to all sources from the collapsed parent", async () => {
   view();
   await click("Memories");

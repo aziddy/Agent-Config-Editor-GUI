@@ -215,26 +215,33 @@ it("shows the expanded cards and unset options without writing defaults", async 
   );
 });
 
-it("opens memory runs beside the filtered models without saving or losing a draft", async () => {
+it("guards the settings draft before opening Memory Runs from the sidebar in the configured store", async () => {
   view({ values: { memories: { version: "v2" } } });
   await model();
   fireEvent.change(screen.getByLabelText("Search Codex settings"), { target: { value: "extraction model" } });
   const extraction = screen.getByLabelText("Memory extraction model") as HTMLInputElement;
   fireEvent.change(extraction, { target: { value: "new-model" } });
   expect(invoke.mock.calls.some(([op]) => op === "list_memory_runs")).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "View memory runs" }));
-  const runs = await screen.findByRole("dialog", { name: "Codex memory runs" });
-  await within(runs).findByText(/No local Codex memory database/);
+  expect(screen.queryByRole("button", { name: "View memory runs" })).toBeNull();
+  const runs = screen.getByRole("button", { name: "Memory Runs" });
+  fireEvent.click(runs);
+  const prompt = await screen.findByRole("dialog", { name: "Unsaved changes" });
+  fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(useUiStore.getState().navigationPending).toBe(false));
+  expect(extraction.value).toBe("new-model");
+  expect(saveButton().disabled).toBe(false);
+  fireEvent.click(runs);
+  const secondPrompt = await screen.findByRole("dialog", { name: "Unsaved changes" });
+  fireEvent.click(within(secondPrompt).getByRole("button", { name: "Discard" }));
+  await screen.findByText(/No local Codex memory database/);
+  expect(screen.getByRole("heading", { name: "Memory Runs" })).toBeTruthy();
+  expect(runs.getAttribute("aria-current")).toBe("page");
   expect(invoke).toHaveBeenCalledWith("list_memory_runs", {
     store: "v2",
     filter: "all",
     offset: 0,
     search: "",
   });
-  fireEvent.keyDown(runs, { key: "Escape" });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(extraction.value).toBe("new-model");
-  expect(saveButton().disabled).toBe(false);
   expect(invoke.mock.calls.some(([op]) => op.startsWith("preview_") || op === "apply_write_plan")).toBe(
     false,
   );

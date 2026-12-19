@@ -609,7 +609,7 @@ export const MEMORY_FIELDS: CodexSettingField[] = [
     options: (d) => d.models,
     help: "Choose the model that summarizes each eligible chat.",
     details:
-      "This model reads one chat at a time and extracts useful details and a short summary. A lighter model can reduce the cost of processing many chats. The separate consolidation model combines those notes later. Choose **View memory runs** to inspect the latest extraction and any saved notes for each chat.",
+      "This model reads one chat at a time and extracts useful details and a short summary. A lighter model can reduce the cost of processing many chats. The separate consolidation model combines those notes later. Open **Memory Runs** in the sidebar to inspect the latest extraction and any saved notes for each chat.",
   },
   {
     path: ["memories", "consolidation_model"],
@@ -619,7 +619,7 @@ export const MEMORY_FIELDS: CodexSettingField[] = [
     options: (d) => d.models,
     help: "Choose the model that combines notes across chats.",
     details:
-      "Codex uses this model to turn selected chat summaries into reusable memories. For example, it can combine several notes about the same project into one set of instructions. This choice applies separately from the model handling your live chat. Choose **View memory runs** to see the latest consolidation and the chats it selected.",
+      "Codex uses this model to turn selected chat summaries into reusable memories. For example, it can combine several notes about the same project into one set of instructions. This choice applies separately from the model handling your live chat. Open **Memory Runs** in the sidebar to see the latest consolidation and the chats it selected.",
   },
   {
     path: ["memories", "version"],

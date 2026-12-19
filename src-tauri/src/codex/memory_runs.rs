@@ -1,11 +1,13 @@
 //! On-demand view of Codex's memory jobs. See codex-rs/state/src/runtime/memories.rs
 //! (0.179.0). Jobs are overwritten on the next attempt, not appended to a log.
 
+use super::consolidations::Consolidations;
 use super::history_db::{columns, databases_in, db_error, open_read_only};
 use crate::error::AppResult;
 use crate::fsutil::{display, Homes};
 use crate::model::{
-    ExtractionFilter, MemoryExtraction, MemoryJob, MemoryOutput, MemoryRunPage, MemoryStore,
+    ConsolidationStatus, ExtractionFilter, MemoryExtraction, MemoryJob, MemoryOutput,
+    MemoryRunPage, MemoryStore,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use std::path::{Path, PathBuf};
@@ -112,8 +114,49 @@ fn add_chat_names(conn: &Connection, runs: &mut [MemoryExtraction]) {
     }
 }
 
+pub(super) fn store_database(homes: &Homes, store: MemoryStore) -> AppResult<Option<PathBuf>> {
+    database(&sqlite_home(homes), store)
+}
+
+fn consolidation_job(tx: &Connection) -> rusqlite::Result<(Option<MemoryJob>, usize)> {
+    let consolidation = tx
+        .query_row(
+            &format!(
+                "SELECT {JOB_FIELDS} FROM jobs j
+                      WHERE j.kind = 'memory_consolidate_global' AND j.job_key = 'global'"
+            ),
+            [],
+            job,
+        )
+        .optional()?;
+    let selected_count = tx.query_row(
+        "SELECT count(*) FROM stage1_outputs WHERE selected_for_phase2 = 1",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok((consolidation, selected_count))
+}
+
+/// Background checks read just job metadata and the selection count, never chat names or bodies.
+pub fn observe_stores(homes: &Homes, history: &Consolidations) {
+    let root = sqlite_home(homes);
+    for store in [MemoryStore::V1, MemoryStore::V2] {
+        let Ok(Some(path)) = database(&root, store) else {
+            continue;
+        };
+        let Ok(mut conn) = open_read_only(&path) else {
+            continue;
+        };
+        let Ok(tx) = conn.transaction() else { continue };
+        if let Ok((Some(job), count)) = consolidation_job(&tx) {
+            history.observe(&path, &job, count);
+        }
+    }
+}
+
 pub fn list_runs(
     homes: &Homes,
+    history: &Consolidations,
     preferred: MemoryStore,
     filter: ExtractionFilter,
     offset: u32,
@@ -136,16 +179,31 @@ pub fn list_runs(
     let stores = sources.iter().map(|(s, _)| *s).collect();
     let state = chat_database(&root);
     let search = ChatSearch::new(search, state.as_ref());
-    let mut page = read_page(
-        &mut open_read_only(path)?,
-        homes,
-        *store,
-        stores,
-        filter,
-        offset,
-        search,
-    )
-    .map_err(|e| db_error(e, path))?;
+    let mut conn = open_read_only(path)?;
+    let tx = conn.transaction().map_err(|e| db_error(e, path))?;
+    let mut page = read_page(&tx, homes, *store, stores, filter, offset, search)
+        .map_err(|e| db_error(e, path))?;
+    if let Some(job) = &page.consolidation {
+        history.observe(path, job, page.selected_count);
+    }
+    page.history = history.view(path);
+    if let Some(finish) = page
+        .history
+        .runs
+        .iter()
+        .find(|r| r.status == ConsolidationStatus::Done)
+        .and_then(|r| r.finished_at)
+    {
+        page.saved_since_success = Some(
+            tx.query_row(
+                "SELECT count(*) FROM stage1_outputs WHERE generated_at > ?1",
+                [finish],
+                |row| row.get(0),
+            )
+            .map_err(|e| db_error(e, path))?,
+        );
+    }
+    drop(tx);
     if let Some(state) = state {
         add_chat_names(&state, &mut page.extractions);
     }
@@ -153,7 +211,7 @@ pub fn list_runs(
 }
 
 fn read_page(
-    conn: &mut Connection,
+    tx: &Connection,
     homes: &Homes,
     store: MemoryStore,
     stores: Vec<MemoryStore>,
@@ -161,22 +219,7 @@ fn read_page(
     offset: u32,
     search: ChatSearch<'_>,
 ) -> rusqlite::Result<MemoryRunPage> {
-    let tx = conn.transaction()?;
-    let consolidation = tx
-        .query_row(
-            &format!(
-                "SELECT {JOB_FIELDS} FROM jobs j
-                      WHERE j.kind = 'memory_consolidate_global' AND j.job_key = 'global'"
-            ),
-            [],
-            job,
-        )
-        .optional()?;
-    let selected_count = tx.query_row(
-        "SELECT count(*) FROM stage1_outputs WHERE selected_for_phase2 = 1",
-        [],
-        |r| r.get(0),
-    )?;
+    let (consolidation, selected_count) = consolidation_job(tx)?;
     let condition = match filter {
         ExtractionFilter::All => "1",
         ExtractionFilter::Saved => "o.generated_at IS NOT NULL",
@@ -200,7 +243,7 @@ fn read_page(
         params![search.text, search.matching_ids],
         |r| r.get(0),
     )?;
-    let fields = columns(&tx, "stage1_outputs")?;
+    let fields = columns(tx, "stage1_outputs")?;
     let changed = if fields.contains("selected_for_phase2_source_updated_at") {
         "o.selected_for_phase2_source_updated_at <> o.source_updated_at"
     } else {
@@ -239,6 +282,8 @@ fn read_page(
         store,
         stores,
         consolidation,
+        history: Default::default(),
+        saved_since_success: None,
         selected_count,
         summary_path: artifact("memory_summary.md"),
         memory_path: artifact("MEMORY.md"),

@@ -5,6 +5,7 @@ import {
   FileCode2,
   FlaskConical,
   FolderGit2,
+  History,
   LockKeyhole,
   Package,
   Plug,
@@ -80,7 +81,7 @@ function NavButton({
       title={collapsed ? `${label}${count !== undefined ? ` (${count})` : ""}` : undefined}
       className={cn(
         "flex w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-        collapsed ? "justify-center py-2" : "py-1.5",
+        collapsed ? "justify-center py-2" : "py-1.5 [@media(max-height:650px)]:py-1",
         active
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -221,6 +222,13 @@ export function Sidebar() {
           onClick={() => go("codexSettings")}
           icon={SlidersHorizontal}
           label="Codex Settings"
+          collapsed={collapsed}
+        />
+        <NavButton
+          active={nav === "memoryRuns"}
+          onClick={() => go("memoryRuns")}
+          icon={History}
+          label="Memory Runs"
           collapsed={collapsed}
         />
         <NavButton

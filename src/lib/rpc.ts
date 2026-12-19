@@ -76,6 +76,7 @@ export type AceRpc = {
     args: { store: MemoryStore; filter: ExtractionFilter; offset: number; search: string };
     result: MemoryRunPage | null;
   };
+  preview_save_consolidations: { args: { store: MemoryStore }; result: WritePlan };
   get_memory_output: {
     args: { store: MemoryStore; threadId: string; generatedAt: number };
     result: MemoryOutput | null;

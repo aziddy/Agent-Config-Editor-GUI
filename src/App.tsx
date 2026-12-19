@@ -9,6 +9,7 @@ import { CodexConfigScreen } from "@/screens/CodexConfigScreen";
 import { CodexSettingsScreen } from "@/screens/CodexSettingsScreen";
 import { EntityScreen } from "@/screens/EntityScreen";
 import { LoadMapScreen } from "@/screens/LoadMapScreen";
+import { MemoryRunsScreen } from "@/screens/MemoryRunsScreen";
 import { ProjectsScreen } from "@/screens/ProjectsScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { useUiStore } from "@/state/uiStore";
@@ -48,6 +49,8 @@ export function App() {
           <CodexConfigScreen />
         ) : nav === "codexSettings" ? (
           <CodexSettingsScreen />
+        ) : nav === "memoryRuns" ? (
+          <MemoryRunsScreen />
         ) : nav === "settings" ? (
           <SettingsScreen />
         ) : (

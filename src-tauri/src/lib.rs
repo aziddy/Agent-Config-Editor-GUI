@@ -25,6 +25,7 @@ use watcher::{ConfigWatcher, RecentWrites};
 
 pub struct AppState {
     pub homes: Homes,
+    pub consolidations: codex::consolidations::Consolidations,
     pub settings: Mutex<AppSettings>,
     pub settings_store: SettingsStore,
     pub backups: Mutex<BackupStore>,
@@ -71,8 +72,11 @@ pub fn run() {
                     None
                 }
             };
+            let consolidations = codex::consolidations::Consolidations::new(&homes, &data_dir);
+            consolidations.monitor(homes.clone());
             app.manage(AppState {
                 homes,
+                consolidations,
                 settings: Mutex::new(settings),
                 settings_store,
                 backups: Mutex::new(backups),
@@ -86,6 +90,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::scan_all,
             commands::list_memory_runs,
+            commands::preview_save_consolidations,
             commands::get_memory_output,
             commands::list_automation_runs,
             commands::get_automation_run,
