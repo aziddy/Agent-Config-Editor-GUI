@@ -24,6 +24,7 @@ import { AutomationRuns } from "@/screens/detail/AutomationRuns";
 import { FrontmatterEntityDetail } from "@/screens/detail/FrontmatterEntityDetail";
 import { HookDetail } from "@/screens/detail/HookDetail";
 import { McpDetail } from "@/screens/detail/McpDetail";
+import { McpUsageOverview } from "@/screens/detail/McpUsage";
 import { MemoryDetail } from "@/screens/detail/MemoryDetail";
 import { PluginDetail } from "@/screens/detail/PluginDetail";
 import { type DetailTab, useUiStore } from "@/state/uiStore";
@@ -66,12 +67,14 @@ function deletablePath(entity: AnyEntity): string | null {
 export function DetailPane() {
   const entity = useSelectedEntity();
   const selectedId = useUiStore((s) => s.selectedId);
+  const nav = useUiStore((s) => s.nav);
   const [retained, setRetained] = useState(entity);
   // A filesystem rescan may remove the entity. Keep its open buffer until the user leaves it.
   if (entity && entity !== retained) setRetained(entity);
   const visible = entity ?? (retained?.data.id === selectedId ? retained : null);
 
   if (!visible) {
+    if (nav === "mcpServer") return <McpUsageOverview />;
     return (
       <div className="flex h-full items-center justify-center p-8 text-center text-sm text-muted-foreground">
         Select an item to see its details, edit it, or jump to its files.

@@ -432,6 +432,11 @@ export interface SessionItemDetail {
   userShell?: boolean;
   server?: string | null;
   app?: string | null;
+  /** True for MCP tool calls, as opposed to built-in or dynamic tools. */
+  mcp?: boolean;
+  /** The server's read-only claim for the tool; `false` means it may change something. */
+  readOnly?: boolean | null;
+  plugin?: string | null;
   files?: SessionFileEdit[];
   images?: string[];
   skills?: string[];
@@ -468,6 +473,45 @@ export interface SessionTranscript {
   source: "history" | "log" | "unavailable";
   rolloutPath: string | null;
   notices: string[];
+}
+
+export interface McpToolUsage {
+  name: string;
+  calls: number;
+  failed: number;
+  writes: number;
+}
+
+export interface McpSessionUse {
+  threadId: string;
+  title: string;
+  calls: number;
+  lastUsed: number;
+}
+
+export interface McpServerUsage {
+  server: string;
+  /** Connector name for `codex_apps` calls, such as "Linear". */
+  app: string | null;
+  pluginId: string | null;
+  calls: number;
+  failed: number;
+  /** Calls to tools that do not declare themselves read-only. */
+  writes: number;
+  sessions: number;
+  lastUsed: number;
+  tools: McpToolUsage[];
+  recent: McpSessionUse[];
+}
+
+export interface McpUsageReport {
+  days: number;
+  since: number;
+  sessions: number;
+  indexedSessions: number;
+  servers: McpServerUsage[];
+  available: boolean;
+  warnings: string[];
 }
 
 export interface ProjectRef {

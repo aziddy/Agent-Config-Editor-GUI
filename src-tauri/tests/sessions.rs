@@ -329,7 +329,7 @@ fn reads_indexed_history_with_turns_usage_and_bodies() {
             7,
             json!({"type": "mcpToolCall", "id": "t1", "server": "codex_apps", "tool": "linear.get_issue",
             "status": "completed", "arguments": {"id": "XYZ-1234", "api_key": "sk-secret"},
-            "appContext": {"appName": "Linear"},
+            "appContext": {"appName": "Linear"}, "readOnlyHint": false, "pluginId": "linear@openai-curated",
             "result": {"content": [{"type": "text", "text": "{\"title\":\"Roles\",\"token\":\"abc\"}"}], "isError": false},
             "durationMs": 378}),
             (4420, 4800),
@@ -485,6 +485,9 @@ fn reads_indexed_history_with_turns_usage_and_bodies() {
     let tool = find(&t, Tool);
     assert_eq!(tool.title, "linear.get_issue");
     assert_eq!(tool.detail["app"], json!("Linear"));
+    assert_eq!(tool.detail["mcp"], json!(true));
+    assert_eq!(tool.detail["readOnly"], json!(false));
+    assert_eq!(tool.detail["plugin"], json!("linear@openai-curated"));
     assert!(!tool.failed);
     let edit = find(&t, FileChange);
     assert_eq!(edit.title, "2 files");

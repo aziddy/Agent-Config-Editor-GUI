@@ -9,8 +9,8 @@ use crate::model::{
     Agent, AppSettings, ApplyResult, AutomationRunActivity, AutomationRunConversation,
     AutomationRunPage, BackupInfo, CodexMcpRuntime, CodexSettingChange, CodexSettings,
     CodexSkillInvocation, DirEntryInfo, ExtractionFilter, FileText, FrontmatterChange, LoadMap,
-    MemoryOutput, MemoryRunPage, MemoryStore, Scope, SessionPage, SessionTranscript, Snapshot,
-    TomlText, WritePlan,
+    McpUsageReport, MemoryOutput, MemoryRunPage, MemoryStore, Scope, SessionPage,
+    SessionTranscript, Snapshot, TomlText, WritePlan,
 };
 use crate::writeplan::{self, ApplyCtx};
 use crate::{claude, codex, loadmap, scan, settings, AppState};
@@ -129,6 +129,14 @@ pub async fn list_codex_sessions(
     })
     .await
     .map_err(|_| AppError::conflict("Session list reader could not finish"))?
+}
+
+#[tauri::command]
+pub async fn get_mcp_usage(state: State<'_, AppState>, days: u32) -> AppResult<McpUsageReport> {
+    let homes = state.homes.clone();
+    tauri::async_runtime::spawn_blocking(move || codex::mcp_usage::mcp_usage(&homes, days))
+        .await
+        .map_err(|_| AppError::conflict("MCP usage reader could not finish"))?
 }
 
 #[tauri::command]

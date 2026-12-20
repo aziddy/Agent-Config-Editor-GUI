@@ -28,6 +28,8 @@ export function isEntityNav(nav: NavKind): nav is EntityKind {
 
 export type DetailTab = "overview" | "runs" | "editor";
 export type SessionView = "chat" | "log";
+/** Windows the MCP usage reader offers; longer ones would read most of the history. */
+export type McpUsageDays = 7 | 30 | 90;
 
 const SESSION_VIEW_KEY = "ace.sessionView";
 
@@ -38,6 +40,17 @@ function storedSessionView(): SessionView {
     return "chat";
   }
 }
+const MCP_USAGE_DAYS_KEY = "ace.mcpUsageDays";
+
+function storedMcpUsageDays(): McpUsageDays {
+  try {
+    const days = Number(globalThis.localStorage?.getItem(MCP_USAGE_DAYS_KEY));
+    return days === 7 || days === 90 ? days : 30;
+  } catch {
+    return 30;
+  }
+}
+
 export type NavigationGuard = () => boolean | Promise<boolean>;
 
 interface UiState {
@@ -71,6 +84,8 @@ interface UiState {
   /** Selected Codex session, kept here so it survives leaving the screen. */
   sessionThreadId: string | null;
   setSessionThreadId: (threadId: string | null) => void;
+  mcpUsageDays: McpUsageDays;
+  setMcpUsageDays: (days: McpUsageDays) => void;
   navigationPending: boolean;
   navigationGuard: NavigationGuard | null;
   setNavigationGuard: (guard: NavigationGuard | null) => void;
@@ -150,6 +165,15 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
   sessionThreadId: null,
   setSessionThreadId: (sessionThreadId) => set({ sessionThreadId }),
+  mcpUsageDays: storedMcpUsageDays(),
+  setMcpUsageDays: (mcpUsageDays) => {
+    try {
+      globalThis.localStorage?.setItem(MCP_USAGE_DAYS_KEY, String(mcpUsageDays));
+    } catch {
+      // Storage can be unavailable; the choice still applies until restart.
+    }
+    set({ mcpUsageDays });
+  },
   navigationPending: false,
   navigationGuard: null,
   setNavigationGuard: (navigationGuard) => set({ navigationGuard }),

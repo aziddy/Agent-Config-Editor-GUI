@@ -133,6 +133,21 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
+/** Marks an MCP call whose tool does not declare itself read-only. */
+export function WriteBadge({ className }: { className?: string }) {
+  return (
+    <span
+      title="This MCP tool does not declare itself read-only, so it may have changed something. The server sets this, not Codex."
+      className={cn(
+        "shrink-0 rounded border border-amber-500/40 px-1 font-sans text-[10px] leading-[14px] text-amber-700 dark:text-amber-400",
+        className,
+      )}
+    >
+      write
+    </span>
+  );
+}
+
 export function ExitBadge({ item }: { item: SessionItem }) {
   if (item.kind !== "command" || item.exitCode == null) return null;
   return (

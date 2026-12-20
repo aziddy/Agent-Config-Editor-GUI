@@ -96,6 +96,7 @@ pub fn run() {
             commands::get_automation_run,
             commands::get_automation_run_activity,
             commands::list_codex_sessions,
+            commands::get_mcp_usage,
             commands::get_codex_session,
             commands::get_codex_session_item,
             commands::load_map,

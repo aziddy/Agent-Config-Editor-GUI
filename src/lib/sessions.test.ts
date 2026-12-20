@@ -7,10 +7,12 @@ import {
   formatDuration,
   formatTokens,
   groupSessions,
+  isWrite,
   itemLine,
   itemMatches,
   logTag,
   matchesFilter,
+  mcpGroups,
   sessionStats,
 } from "./sessions";
 import type { SessionItem, SessionSummary, SessionTranscript } from "./types";
@@ -62,7 +64,7 @@ describe("session log filters", () => {
     item("answer", "assistant", { phase: "final_answer" }),
     item("ls", "command", { exitCode: 0 }),
     item("bad", "command", { exitCode: 2, failed: true }),
-    item("issue", "tool", { detail: { server: "codex_apps" }, title: "linear.get_issue" }),
+    item("issue", "tool", { detail: { server: "codex_apps", mcp: true }, title: "linear.get_issue" }),
     item("patch", "fileChange", {
       detail: { files: [{ path: "/r/a.ts", kind: "update", movePath: null, added: 1, removed: 0 }] },
     }),
@@ -75,7 +77,8 @@ describe("session log filters", () => {
       all: 8,
       messages: 2,
       commands: 2,
-      tools: 1,
+      mcp: 1,
+      tools: 0,
       files: 1,
       images: 1,
       agents: 1,
@@ -221,5 +224,62 @@ describe("session formatting", () => {
       turn.tokens = null;
     });
     expect(sessionStats(transcript).tokens).toBe(99);
+  });
+});
+
+describe("MCP calls", () => {
+  const linear = (id: string, extra: Partial<SessionItem> = {}) =>
+    item(id, "tool", {
+      title: "linear.get_issue",
+      detail: { server: "codex_apps", app: "Linear", mcp: true, readOnly: true },
+      ...extra,
+    });
+  const items = [
+    linear("l1"),
+    linear("l2", {
+      failed: true,
+      title: "linear.save_issue",
+      detail: { server: "codex_apps", app: "Linear", mcp: true, readOnly: false },
+    }),
+    item("click", "tool", {
+      title: "click",
+      detail: { server: "chrome-devtools", mcp: true, readOnly: false },
+    }),
+    item("dyn", "tool", { title: "lookup", detail: { server: "workspace", mcp: false } }),
+    item("web", "search"),
+    item("ls", "command"),
+  ];
+
+  it("groups by connector or server and counts failures and writes", () => {
+    expect(mcpGroups(items)).toEqual([
+      { label: "Linear", calls: 2, failed: 1, writes: 1 },
+      { label: "chrome-devtools", calls: 1, failed: 0, writes: 1 },
+    ]);
+    expect(items.map(isWrite)).toEqual([false, true, true, false, false, false]);
+  });
+
+  it("keeps MCP apart from other tools", () => {
+    expect(items.filter((entry) => matchesFilter(entry, "mcp")).map((entry) => entry.id)).toEqual([
+      "l1",
+      "l2",
+      "click",
+    ]);
+    expect(items.filter((entry) => matchesFilter(entry, "tools")).map((entry) => entry.id)).toEqual([
+      "dyn",
+      "web",
+    ]);
+    expect(logTag(items[3]!)).toBe("tool");
+    expect(logTag(items[2]!)).toBe("mcp");
+  });
+
+  it("names the servers an activity group called", () => {
+    expect(activityLabel(items)).toBe("Ran 1 command, called Linear ×2 and chrome-devtools, used 2 tools");
+    expect(activityLabel([linear("a"), linear("b"), ...items.slice(2, 3)])).toBe(
+      "Called Linear ×2 and chrome-devtools",
+    );
+    const many = ["A", "B", "C", "D"].map((app) =>
+      item(app, "tool", { detail: { server: "codex_apps", app, mcp: true } }),
+    );
+    expect(activityLabel(many)).toBe("Called A, B and 2 more");
   });
 });

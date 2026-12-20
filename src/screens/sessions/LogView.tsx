@@ -6,17 +6,20 @@ import {
   activityCounts,
   filterCounts,
   formatDuration,
+  isWrite,
   itemLine,
   itemMatches,
   LOG_FILTERS,
   type LogFilter,
   logTag,
   matchesFilter,
+  mcpGroups,
+  mcpLabel,
 } from "@/lib/sessions";
 import type { SessionItem, SessionTranscript, SessionTurn } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { Focus } from "@/screens/SessionsScreen";
-import { copyText, ItemBody, useMoreText } from "./common";
+import { copyText, ItemBody, useMoreText, WriteBadge } from "./common";
 
 const clock = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
@@ -66,22 +69,25 @@ export function LogView({
   const { items, turns } = transcript;
   const [filter, setFilter] = useState<LogFilter>("all");
   const [turnFilter, setTurnFilter] = useState<number | null>(null);
+  const [mcpServer, setMcpServer] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const rows = useRef(new Map<string, HTMLElement>());
-  const counts = useMemo(
-    () => filterCounts(turnFilter == null ? items : items.filter((item) => item.turn === turnFilter)),
+  const inTurn = useMemo(
+    () => (turnFilter == null ? items : items.filter((item) => item.turn === turnFilter)),
     [items, turnFilter],
   );
+  const counts = useMemo(() => filterCounts(inTurn), [inTurn]);
+  const servers = useMemo(() => mcpGroups(inTurn), [inTurn]);
   const visible = useMemo(
     () =>
-      items.filter(
+      inTurn.filter(
         (item) =>
           matchesFilter(item, filter) &&
-          (turnFilter == null || item.turn === turnFilter) &&
+          (filter !== "mcp" || mcpServer == null || mcpLabel(item) === mcpServer) &&
           itemMatches(item, query),
       ),
-    [items, filter, turnFilter, query],
+    [inTurn, filter, mcpServer, query],
   );
   const turnByIndex = useMemo(() => new Map(turns.map((turn) => [turn.index, turn])), [turns]);
   const byTurn = useMemo(() => {
@@ -207,7 +213,10 @@ export function LogView({
               type="button"
               aria-pressed={filter === value}
               disabled={value !== "all" && counts[value] === 0}
-              onClick={() => setFilter(value)}
+              onClick={() => {
+                setFilter(value);
+                setMcpServer(null);
+              }}
               className={cn(
                 "rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40",
                 filter === value &&
@@ -222,6 +231,35 @@ export function LogView({
             </button>
           ))}
         </div>
+        {filter === "mcp" && servers.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="MCP servers">
+            <span className="mr-1 text-[11px] text-muted-foreground">server</span>
+            {[null, ...servers].map((group) => (
+              <button
+                key={group?.label ?? "all"}
+                type="button"
+                aria-pressed={mcpServer === (group?.label ?? null)}
+                onClick={() => setMcpServer(group?.label ?? null)}
+                className={cn(
+                  "rounded border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground",
+                  mcpServer === (group?.label ?? null) &&
+                    "border-foreground/40 bg-foreground text-background hover:text-background",
+                )}
+              >
+                {group ? (
+                  <>
+                    {group.label} <span className="tabular-nums opacity-70">{group.calls}</span>
+                    {group.failed > 0 && (
+                      <span className="text-red-700 dark:text-red-400"> · {group.failed} failed</span>
+                    )}
+                  </>
+                ) : (
+                  "all"
+                )}
+              </button>
+            ))}
+          </div>
+        )}
         {turns.length > 1 && (
           <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Turns">
             <span className="mr-1 text-[11px] text-muted-foreground">turn</span>
@@ -374,6 +412,7 @@ function LogRow({
             item.kind === "reasoning" || item.kind === "compaction" ? "text-muted-foreground" : "",
           )}
         >
+          {isWrite(item) && <WriteBadge className="mr-1.5 align-[1px]" />}
           {item.kind === "tool" && item.detail.app ? (
             <span className="text-muted-foreground">{item.detail.app} · </span>
           ) : null}

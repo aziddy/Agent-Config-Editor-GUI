@@ -721,6 +721,57 @@ pub struct SessionTranscript {
     pub notices: Vec<String>,
 }
 
+/// MCP calls Codex recorded in a recent window, grouped by server, and by connector for
+/// ChatGPT apps, which all run through the `codex_apps` server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpUsageReport {
+    pub days: u32,
+    /// Start of the window, ms since the epoch.
+    pub since: i64,
+    /// Sessions updated in the window, and how many of those the indexed history holds.
+    pub sessions: usize,
+    pub indexed_sessions: usize,
+    pub servers: Vec<McpServerUsage>,
+    pub available: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerUsage {
+    pub server: String,
+    /// Connector name, such as `Linear`, for `codex_apps` calls that record it.
+    pub app: Option<String>,
+    pub plugin_id: Option<String>,
+    pub calls: usize,
+    pub failed: usize,
+    /// Calls to tools that do not declare themselves read-only.
+    pub writes: usize,
+    pub sessions: usize,
+    pub last_used: i64,
+    pub tools: Vec<McpToolUsage>,
+    pub recent: Vec<McpSessionUse>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpToolUsage {
+    pub name: String,
+    pub calls: usize,
+    pub failed: usize,
+    pub writes: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpSessionUse {
+    pub thread_id: String,
+    pub title: String,
+    pub calls: usize,
+    pub last_used: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRef {

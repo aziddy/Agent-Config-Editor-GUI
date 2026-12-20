@@ -1,4 +1,4 @@
-import { Plus } from "lucide-react";
+import { BarChart3, Plus } from "lucide-react";
 import { useState } from "react";
 import { DetailPane } from "@/components/DetailPane";
 import { EntityList, type Row } from "@/components/EntityList";
@@ -14,16 +14,18 @@ import {
   MEMORY_SOURCE_LABELS,
   memorySourceDescription,
 } from "@/lib/entities";
+import { serverUsage, usageSummary, useMcpUsage } from "@/lib/mcpUsage";
 import { useRequestPlan } from "@/lib/mutations";
 import { useSnapshot } from "@/lib/queries";
 import { rpc } from "@/lib/rpc";
-import type { EntityKind } from "@/lib/types";
+import type { EntityKind, McpUsageReport } from "@/lib/types";
 import { useFilteredEntities } from "@/lib/useEntities";
 import { NewAutomationDialog, NewEntityDialog, NewMcpDialog } from "@/screens/NewDialogs";
 import { useUiStore } from "@/state/uiStore";
 
-function useRowBuilder() {
+function useRowBuilder(usage?: McpUsageReport) {
   const requestPlan = useRequestPlan();
+  const days = useUiStore((s) => s.mcpUsageDays);
   return (entity: AnyEntity, duplicateCount: number): Row => {
     const base: Row = { entity, duplicateCount };
     switch (entity.kind) {
@@ -74,6 +76,7 @@ function useRowBuilder() {
             ),
           needsAuth: m.needsAuth,
           warning: disabledIn.length > 0 ? `Disabled in ${disabledIn.length} project(s)` : undefined,
+          meta: usageSummary(serverUsage(m, usage), days),
         };
       }
       case "plugin": {
@@ -128,8 +131,11 @@ export function EntityScreen({ kind }: { kind: EntityKind }) {
   const setLocation = useUiStore((s) => s.setLocationFilter);
   const entityListCollapsed = useUiStore((s) => s.entityListCollapsed);
   const memorySource = useUiStore((s) => s.memorySource);
+  const selectedId = useUiStore((s) => s.selectedId);
+  const select = useUiStore((s) => s.select);
   const snapshot = useSnapshot();
-  const buildRow = useRowBuilder();
+  const usage = useMcpUsage(kind === "mcpServer");
+  const buildRow = useRowBuilder(usage.data);
   const [creating, setCreating] = useState(false);
   const rows = filtered.map((f) => buildRow(f.entity, f.duplicateCount));
   const label = KIND_LABELS[kind];
@@ -138,11 +144,24 @@ export function EntityScreen({ kind }: { kind: EntityKind }) {
     <div className="flex h-full min-h-0 flex-col">
       <TopBar
         actions={
-          CREATABLE.includes(kind) ? (
-            <Button size="sm" className="h-8 gap-1 text-xs" onClick={() => setCreating(true)}>
-              <Plus className="h-3.5 w-3.5" /> New {label.singular.toLowerCase()}
-            </Button>
-          ) : undefined
+          <>
+            {kind === "mcpServer" && selectedId != null && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1 text-xs"
+                title="Show MCP usage across Codex sessions"
+                onClick={() => void select(null)}
+              >
+                <BarChart3 className="h-3.5 w-3.5" /> Usage
+              </Button>
+            )}
+            {CREATABLE.includes(kind) && (
+              <Button size="sm" className="h-8 gap-1 text-xs" onClick={() => setCreating(true)}>
+                <Plus className="h-3.5 w-3.5" /> New {label.singular.toLowerCase()}
+              </Button>
+            )}
+          </>
         }
       />
       {kind === "skill" && <SkillFilterBar count={rows.length} loading={snapshot.isPending} />}

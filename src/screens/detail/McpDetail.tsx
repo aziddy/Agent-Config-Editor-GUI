@@ -13,6 +13,7 @@ import { useSnapshot } from "@/lib/queries";
 import { type McpTarget, rpc } from "@/lib/rpc";
 import type { McpServer } from "@/lib/types";
 import { useUiStore } from "@/state/uiStore";
+import { McpServerUsageSection } from "./McpUsage";
 
 export function McpDetail({ server }: { server: McpServer }) {
   const snapshot = useSnapshot();
@@ -141,6 +142,8 @@ export function McpDetail({ server }: { server: McpServer }) {
           </InfoRow>
         )}
       </div>
+
+      <McpServerUsageSection server={server} />
 
       {pluginScoped && server.scope.type === "plugin" && (
         <PluginScopeGate

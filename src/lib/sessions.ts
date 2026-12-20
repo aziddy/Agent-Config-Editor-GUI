@@ -1,17 +1,63 @@
 import type { SessionItem, SessionSummary, SessionTranscript, SessionTurn } from "./types";
 
-export type LogFilter = "all" | "messages" | "commands" | "tools" | "files" | "images" | "agents" | "errors";
+export type LogFilter =
+  | "all"
+  | "messages"
+  | "commands"
+  | "mcp"
+  | "tools"
+  | "files"
+  | "images"
+  | "agents"
+  | "errors";
 
 export const LOG_FILTERS: { value: LogFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "messages", label: "Messages" },
   { value: "commands", label: "Commands" },
+  { value: "mcp", label: "MCP" },
   { value: "tools", label: "Tools" },
   { value: "files", label: "Files" },
   { value: "images", label: "Images" },
   { value: "agents", label: "Agents" },
   { value: "errors", label: "Errors" },
 ];
+
+export function isMcp(item: SessionItem): boolean {
+  return item.kind === "tool" && item.detail.mcp === true;
+}
+
+/** An MCP call whose tool does not declare itself read-only, so it may have changed something. */
+export function isWrite(item: SessionItem): boolean {
+  return isMcp(item) && item.detail.readOnly === false;
+}
+
+/** The connector for ChatGPT apps (all on `codex_apps`), otherwise the server. */
+export function mcpLabel(item: SessionItem): string {
+  return item.detail.app ?? item.detail.server ?? "mcp";
+}
+
+export interface McpGroup {
+  label: string;
+  calls: number;
+  failed: number;
+  writes: number;
+}
+
+/** MCP calls per server or connector, busiest first. */
+export function mcpGroups(items: SessionItem[]): McpGroup[] {
+  const groups = new Map<string, McpGroup>();
+  for (const item of items) {
+    if (!isMcp(item)) continue;
+    const label = mcpLabel(item);
+    const group = groups.get(label) ?? { label, calls: 0, failed: 0, writes: 0 };
+    group.calls += 1;
+    if (item.failed) group.failed += 1;
+    if (isWrite(item)) group.writes += 1;
+    groups.set(label, group);
+  }
+  return [...groups.values()].sort((a, b) => b.calls - a.calls || a.label.localeCompare(b.label));
+}
 
 export function matchesFilter(item: SessionItem, filter: LogFilter): boolean {
   switch (filter) {
@@ -21,8 +67,10 @@ export function matchesFilter(item: SessionItem, filter: LogFilter): boolean {
       return item.kind === "user" || item.kind === "assistant" || item.kind === "plan";
     case "commands":
       return item.kind === "command";
+    case "mcp":
+      return isMcp(item);
     case "tools":
-      return item.kind === "tool" || item.kind === "search";
+      return (item.kind === "tool" && !isMcp(item)) || item.kind === "search";
     case "files":
       return item.kind === "fileChange";
     case "images":
@@ -110,6 +158,8 @@ export function basename(path: string | null | undefined): string {
 
 export interface ActivityCounts {
   commands: number;
+  mcp: number;
+  /** Tool calls other than MCP, such as web searches and dynamic tools. */
   tools: number;
   edits: number;
   files: number;
@@ -118,10 +168,11 @@ export interface ActivityCounts {
 
 export function activityCounts(items: SessionItem[]): ActivityCounts {
   const files = new Set<string>();
-  const counts = { commands: 0, tools: 0, edits: 0, files: 0, failed: 0 };
+  const counts = { commands: 0, mcp: 0, tools: 0, edits: 0, files: 0, failed: 0 };
   for (const item of items) {
     if (item.kind === "command") counts.commands += 1;
-    if (item.kind === "tool" || item.kind === "search") counts.tools += 1;
+    if (isMcp(item)) counts.mcp += 1;
+    else if (item.kind === "tool" || item.kind === "search") counts.tools += 1;
     if (item.kind === "fileChange") {
       counts.edits += 1;
       for (const file of item.detail.files ?? []) files.add(file.path);
@@ -196,12 +247,22 @@ export function chatSegments(items: SessionItem[]): ChatSegment[] {
   return segments;
 }
 
+function calledLabel(items: SessionItem[]): string | false {
+  const groups = mcpGroups(items).map((group) =>
+    group.calls > 1 ? `${group.label} ×${group.calls}` : group.label,
+  );
+  if (groups.length === 0) return false;
+  if (groups.length <= 2) return `called ${groups.join(" and ")}`;
+  return `called ${groups[0]}, ${groups[1]} and ${groups.length - 2} more`;
+}
+
 export function activityLabel(items: SessionItem[]): string {
   const counts = activityCounts(items);
   const images = items.filter((item) => item.kind === "image").length;
-  const other = items.length - counts.commands - counts.tools - images;
+  const other = items.length - counts.commands - counts.mcp - counts.tools - images;
   const parts = [
     counts.commands && `Ran ${counts.commands} command${counts.commands === 1 ? "" : "s"}`,
+    calledLabel(items),
     counts.tools && `used ${counts.tools} tool${counts.tools === 1 ? "" : "s"}`,
     images && `viewed ${images} image${images === 1 ? "" : "s"}`,
     other > 0 && `${other} other step${other === 1 ? "" : "s"}`,
@@ -220,7 +281,7 @@ export function logTag(item: SessionItem): string {
     case "command":
       return item.detail.userShell ? "!sh" : "exec";
     case "tool":
-      return item.detail.server === "codex_apps" || item.detail.server ? "mcp" : "tool";
+      return isMcp(item) ? "mcp" : "tool";
     case "fileChange":
       return "patch";
     case "image":

@@ -16,6 +16,7 @@ import type {
   FrontmatterChange,
   JsonValue,
   LoadMap,
+  McpUsageReport,
   MemoryOutput,
   MemoryRunPage,
   MemoryStore,
@@ -100,6 +101,7 @@ export type AceRpc = {
     result: SessionPage;
   };
   get_codex_session: { args: { threadId: string }; result: SessionTranscript };
+  get_mcp_usage: { args: { days: number }; result: McpUsageReport };
   get_codex_session_item: {
     args: { threadId: string; itemId: string; cursor?: string | null };
     result: AutomationRunActivity;

@@ -17,6 +17,8 @@ export interface Row {
   onToggle?: (enabled: boolean) => void;
   needsAuth?: boolean;
   warning?: string;
+  /** Short note at the end of the badge line, such as recent usage. */
+  meta?: ReactNode;
 }
 
 export function EntityList({
@@ -79,6 +81,7 @@ export function EntityList({
                     {MEMORY_SOURCE_LABELS[row.entity.data.source]}
                   </span>
                 )}
+                {row.meta && <span className="ml-auto text-[10px] text-muted-foreground">{row.meta}</span>}
               </div>
             </button>
             {row.enabled && (

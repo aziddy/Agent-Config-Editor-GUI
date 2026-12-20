@@ -25,12 +25,13 @@ import {
   chatSegments,
   formatDuration,
   formatTokens,
+  isWrite,
   itemLine,
 } from "@/lib/sessions";
 import type { SessionItem, SessionTranscript, SessionTurn } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { Focus } from "@/screens/SessionsScreen";
-import { CopyButton, ExitBadge, ItemBody, useMoreText } from "./common";
+import { CopyButton, ExitBadge, ItemBody, useMoreText, WriteBadge } from "./common";
 
 const SEGMENT_WINDOW = 200;
 const LONG_PROMPT = 1500;
@@ -787,6 +788,7 @@ function ActivityRow({
           ) : null}
           {maskTextSecrets(itemLine(item))}
         </span>
+        {isWrite(item) && <WriteBadge />}
         <ExitBadge item={item} />
         {item.kind !== "command" && item.failed && (
           <span className="text-[10px] text-red-700 dark:text-red-400">error</span>

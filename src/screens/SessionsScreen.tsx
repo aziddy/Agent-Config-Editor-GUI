@@ -7,6 +7,7 @@ import {
   FolderOpen,
   GitBranch,
   LockKeyhole,
+  Plug,
   RefreshCw,
   Search,
   Sparkles,
@@ -26,6 +27,8 @@ import {
   formatTokens,
   groupSessions,
   itemMatches,
+  type McpGroup,
+  mcpGroups,
   resumeCommand,
   sessionStats,
 } from "@/lib/sessions";
@@ -286,6 +289,13 @@ function SessionRow({
   );
 }
 
+function mcpSummary(group: McpGroup): string {
+  const parts = [`${group.calls} call${group.calls === 1 ? "" : "s"}`];
+  if (group.failed) parts.push(`${group.failed} failed`);
+  if (group.writes) parts.push(`${group.writes} not read-only`);
+  return `${group.label}: ${parts.join(", ")}`;
+}
+
 function Chip({ children, title }: { children: React.ReactNode; title?: string }) {
   return (
     <span
@@ -466,6 +476,8 @@ function ReaderHeader({
 }) {
   const { session, meta } = transcript;
   const stats = useMemo(() => sessionStats(transcript), [transcript]);
+  const servers = useMemo(() => mcpGroups(transcript.items), [transcript]);
+  const writes = servers.reduce((total, group) => total + group.writes, 0);
   const shellTurns = transcript.turns.filter((turn) => turn.shell).length;
   const contextWindow = meta.contextWindow;
   return (
@@ -535,7 +547,28 @@ function ReaderHeader({
             )}
           </Chip>
         )}
-        {stats.tools > 0 && <Chip>{stats.tools} tool calls</Chip>}
+        {servers.length > 0 && (
+          <Chip title={servers.map(mcpSummary).join("\n")}>
+            <Plug className="h-3 w-3" />
+            MCP ·{" "}
+            {servers
+              .slice(0, 3)
+              .map((group) => `${group.label} ${group.calls}`)
+              .join(" · ")}
+            {servers.length > 3 ? ` · +${servers.length - 3}` : ""}
+            {writes > 0 && (
+              <span className="text-amber-700 dark:text-amber-400">
+                {" "}
+                · {writes} write{writes === 1 ? "" : "s"}
+              </span>
+            )}
+          </Chip>
+        )}
+        {stats.tools > 0 && (
+          <Chip>
+            {stats.tools} {servers.length > 0 ? "other " : ""}tool call{stats.tools === 1 ? "" : "s"}
+          </Chip>
+        )}
         {stats.edits > 0 && (
           <Chip>
             {stats.edits} edits · {stats.files} file{stats.files === 1 ? "" : "s"}

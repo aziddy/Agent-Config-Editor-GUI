@@ -248,6 +248,32 @@ fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary>
     })
 }
 
+/// Every thread updated at or after `since` (ms), newest first, including subagents.
+pub(super) fn threads_updated_since(
+    homes: &Homes,
+    since: i64,
+    warnings: &mut Vec<String>,
+) -> Option<Vec<SessionSummary>> {
+    let db = state_database(homes, warnings)?;
+    let updated = millis(&db, "updated_at");
+    let sql = format!(
+        "SELECT {} FROM threads t WHERE {updated} >= ?1 ORDER BY {updated} DESC",
+        select_list(&db)
+    );
+    let read = || -> rusqlite::Result<Vec<SessionSummary>> {
+        let mut statement = db.conn.prepare(&sql)?;
+        let rows = statement.query_map([since], summary_from_row)?;
+        rows.collect()
+    };
+    match read() {
+        Ok(rows) => Some(rows),
+        Err(error) => {
+            warnings.push(db_error(error, &db.path).to_string());
+            None
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct ListCursor {
     updated: i64,
@@ -819,6 +845,10 @@ fn build_item(
             item.detail = json!({
                 "server": server,
                 "app": str_field(value, &["appName"]).or_else(|| value.pointer("/appContext/appName").and_then(Value::as_str).map(str::to_owned)),
+                "mcp": type_key(value) == "mcptoolcall",
+                // The server's own claim; `false` marks a tool that may change something.
+                "readOnly": first(value, &["readOnlyHint", "read_only_hint"]).as_bool(),
+                "plugin": str_field(value, &["pluginId", "plugin_id"]),
             });
         }
         SessionItemKind::FileChange => {
