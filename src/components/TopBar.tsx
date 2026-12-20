@@ -13,6 +13,7 @@ const PAGE_TITLES = {
   codexConfig: "Codex Config",
   codexSettings: "Codex Settings",
   memoryRuns: "Memory Runs",
+  sessions: "Codex Sessions",
   settings: "Settings",
 };
 
@@ -103,7 +104,7 @@ export function TopBar({
           </Button>
         )}
         {actions}
-        {nav !== "memoryRuns" && (
+        {nav !== "memoryRuns" && nav !== "sessions" && (
           <Button
             variant="ghost"
             size="sm"

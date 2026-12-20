@@ -9,7 +9,8 @@ use crate::model::{
     Agent, AppSettings, ApplyResult, AutomationRunActivity, AutomationRunConversation,
     AutomationRunPage, BackupInfo, CodexMcpRuntime, CodexSettingChange, CodexSettings,
     CodexSkillInvocation, DirEntryInfo, ExtractionFilter, FileText, FrontmatterChange, LoadMap,
-    MemoryOutput, MemoryRunPage, MemoryStore, Scope, Snapshot, TomlText, WritePlan,
+    MemoryOutput, MemoryRunPage, MemoryStore, Scope, SessionPage, SessionTranscript, Snapshot,
+    TomlText, WritePlan,
 };
 use crate::writeplan::{self, ApplyCtx};
 use crate::{claude, codex, loadmap, scan, settings, AppState};
@@ -112,6 +113,48 @@ pub async fn get_automation_run_activity(
     })
     .await
     .map_err(|_| AppError::conflict("Activity reader could not finish"))?
+}
+
+#[tauri::command]
+pub async fn list_codex_sessions(
+    state: State<'_, AppState>,
+    search: String,
+    archived: bool,
+    subagents: bool,
+    cursor: Option<String>,
+) -> AppResult<SessionPage> {
+    let homes = state.homes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        codex::sessions::list_sessions(&homes, &search, archived, subagents, cursor.as_deref())
+    })
+    .await
+    .map_err(|_| AppError::conflict("Session list reader could not finish"))?
+}
+
+#[tauri::command]
+pub async fn get_codex_session(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> AppResult<SessionTranscript> {
+    let homes = state.homes.clone();
+    tauri::async_runtime::spawn_blocking(move || codex::sessions::session(&homes, &thread_id))
+        .await
+        .map_err(|_| AppError::conflict("Session reader could not finish"))?
+}
+
+#[tauri::command]
+pub async fn get_codex_session_item(
+    state: State<'_, AppState>,
+    thread_id: String,
+    item_id: String,
+    cursor: Option<String>,
+) -> AppResult<AutomationRunActivity> {
+    let homes = state.homes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        codex::sessions::session_item(&homes, &thread_id, &item_id, cursor.as_deref())
+    })
+    .await
+    .map_err(|_| AppError::conflict("Session item reader could not finish"))?
 }
 
 #[tauri::command]

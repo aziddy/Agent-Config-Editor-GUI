@@ -7,6 +7,7 @@ import {
   FolderGit2,
   History,
   LockKeyhole,
+  MessagesSquare,
   Package,
   Plug,
   Route,
@@ -222,6 +223,13 @@ export function Sidebar() {
           onClick={() => go("codexSettings")}
           icon={SlidersHorizontal}
           label="Codex Settings"
+          collapsed={collapsed}
+        />
+        <NavButton
+          active={nav === "sessions"}
+          onClick={() => go("sessions")}
+          icon={MessagesSquare}
+          label="Codex Sessions"
           collapsed={collapsed}
         />
         <NavButton

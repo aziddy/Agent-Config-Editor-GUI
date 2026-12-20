@@ -11,6 +11,7 @@ import { EntityScreen } from "@/screens/EntityScreen";
 import { LoadMapScreen } from "@/screens/LoadMapScreen";
 import { MemoryRunsScreen } from "@/screens/MemoryRunsScreen";
 import { ProjectsScreen } from "@/screens/ProjectsScreen";
+import { SessionsScreen } from "@/screens/SessionsScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { useUiStore } from "@/state/uiStore";
 
@@ -51,6 +52,8 @@ export function App() {
           <CodexSettingsScreen />
         ) : nav === "memoryRuns" ? (
           <MemoryRunsScreen />
+        ) : nav === "sessions" ? (
+          <SessionsScreen />
         ) : nav === "settings" ? (
           <SettingsScreen />
         ) : (

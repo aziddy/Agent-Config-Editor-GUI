@@ -20,6 +20,8 @@ import type {
   MemoryRunPage,
   MemoryStore,
   Scope,
+  SessionPage,
+  SessionTranscript,
   Snapshot,
   TomlText,
   WritePlan,
@@ -91,6 +93,15 @@ export type AceRpc = {
   };
   get_automation_run_activity: {
     args: { id: string; threadId: string; itemId: string; cursor?: string | null };
+    result: AutomationRunActivity;
+  };
+  list_codex_sessions: {
+    args: { search: string; archived: boolean; subagents: boolean; cursor?: string | null };
+    result: SessionPage;
+  };
+  get_codex_session: { args: { threadId: string }; result: SessionTranscript };
+  get_codex_session_item: {
+    args: { threadId: string; itemId: string; cursor?: string | null };
     result: AutomationRunActivity;
   };
   load_map: { args: { agent: Agent; startDir: string }; result: LoadMap };

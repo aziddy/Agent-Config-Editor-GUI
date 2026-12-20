@@ -406,6 +406,54 @@ fn older_logs_deduplicate_visible_events_and_incrementally_complete_partial_line
 }
 
 #[test]
+fn reads_compressed_logs_with_the_same_items_and_activity() {
+    let f = Fixture::new();
+    f.run("run", 1);
+    let output = "λ line\n".repeat(20_000);
+    let path = f.rollout(
+        "run",
+        &[
+            json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Compressed prompt"}]}}),
+            event(json!({"type":"commandExecution","id":"cmd","command":"echo test","aggregatedOutput":output,"exitCode":0})),
+            event(json!({"type":"AgentMessage","id":"answer","content":[{"type":"Text","text":"Done"}],"phase":"final_answer"})),
+        ],
+    );
+    let plain = conversation(&f.homes, &f.id, "run", None, None).unwrap();
+    // Codex replaces the log with a .zst copy; the threads table still names the plain path.
+    let bytes = fs::read(&path).unwrap();
+    fs::write(
+        path.with_extension("jsonl.zst"),
+        zstd::encode_all(&bytes[..], 3).unwrap(),
+    )
+    .unwrap();
+    fs::remove_file(&path).unwrap();
+
+    let page = conversation(&f.homes, &f.id, "run", None, None).unwrap();
+    assert_eq!(page.availability, plain.availability);
+    let summary = |items: &[agent_config_editor_lib::model::RunConversationItem]| {
+        items
+            .iter()
+            .map(|item| (item.id.clone(), item.text.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(summary(&page.items), summary(&plain.items));
+    assert_eq!(page.items.len(), 3);
+    let command = &page.items[1].id;
+    let mut combined = String::new();
+    let mut cursor = None;
+    loop {
+        let part = activity(&f.homes, &f.id, "run", command, cursor.as_deref()).unwrap();
+        combined.push_str(&part.text);
+        cursor = part.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(combined, format!("$ echo test\n\n{output}"));
+}
+
+#[test]
 fn recovers_initial_prompt_and_handles_saved_or_unavailable_archived_runs() {
     let f = Fixture::new();
     f.run("run", 1);

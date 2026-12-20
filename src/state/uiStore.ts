@@ -19,6 +19,7 @@ export type NavKind =
   | "codexConfig"
   | "codexSettings"
   | "memoryRuns"
+  | "sessions"
   | "settings";
 
 export function isEntityNav(nav: NavKind): nav is EntityKind {
@@ -26,6 +27,17 @@ export function isEntityNav(nav: NavKind): nav is EntityKind {
 }
 
 export type DetailTab = "overview" | "runs" | "editor";
+export type SessionView = "chat" | "log";
+
+const SESSION_VIEW_KEY = "ace.sessionView";
+
+function storedSessionView(): SessionView {
+  try {
+    return globalThis.localStorage?.getItem(SESSION_VIEW_KEY) === "log" ? "log" : "chat";
+  } catch {
+    return "chat";
+  }
+}
 export type NavigationGuard = () => boolean | Promise<boolean>;
 
 interface UiState {
@@ -53,6 +65,12 @@ interface UiState {
   loadMapDockFolded: boolean;
   setLoadMapDockWidth: (width: number) => void;
   toggleLoadMapDock: () => void;
+  /** Codex session reader layout, remembered between launches. */
+  sessionView: SessionView;
+  setSessionView: (view: SessionView) => void;
+  /** Selected Codex session, kept here so it survives leaving the screen. */
+  sessionThreadId: string | null;
+  setSessionThreadId: (threadId: string | null) => void;
   navigationPending: boolean;
   navigationGuard: NavigationGuard | null;
   setNavigationGuard: (guard: NavigationGuard | null) => void;
@@ -121,6 +139,17 @@ export const useUiStore = create<UiState>((set, get) => ({
     if (Number.isFinite(width)) set({ loadMapDockWidth: Math.max(DOCK_MIN_WIDTH, Math.min(2400, width)) });
   },
   toggleLoadMapDock: () => set((s) => ({ loadMapDockFolded: !s.loadMapDockFolded })),
+  sessionView: storedSessionView(),
+  setSessionView: (sessionView) => {
+    try {
+      globalThis.localStorage?.setItem(SESSION_VIEW_KEY, sessionView);
+    } catch {
+      // Storage can be unavailable; the choice still applies until restart.
+    }
+    set({ sessionView });
+  },
+  sessionThreadId: null,
+  setSessionThreadId: (sessionThreadId) => set({ sessionThreadId }),
   navigationPending: false,
   navigationGuard: null,
   setNavigationGuard: (navigationGuard) => set({ navigationGuard }),

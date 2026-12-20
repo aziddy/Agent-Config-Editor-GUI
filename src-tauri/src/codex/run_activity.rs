@@ -105,7 +105,7 @@ fn secret_key(key: &str) -> bool {
         .any(|word| key.contains(word))
 }
 
-fn masked(value: &Value) -> Value {
+pub(super) fn masked(value: &Value) -> Value {
     if value
         .get("type")
         .and_then(Value::as_str)
@@ -143,7 +143,7 @@ fn masked(value: &Value) -> Value {
     }
 }
 
-fn output(value: &Value) -> String {
+pub(super) fn output(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => serde_json::from_str::<Value>(text)
@@ -154,7 +154,7 @@ fn output(value: &Value) -> String {
     }
 }
 
-fn first<'a>(value: &'a Value, names: &[&str]) -> &'a Value {
+pub(super) fn first<'a>(value: &'a Value, names: &[&str]) -> &'a Value {
     names
         .iter()
         .find_map(|name| value.get(*name).filter(|v| !v.is_null()))

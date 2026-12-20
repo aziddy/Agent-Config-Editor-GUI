@@ -351,6 +351,125 @@ export interface AutomationRunActivity {
   nextCursor: string | null;
 }
 
+/** One Codex thread from `state_*.sqlite`. Times are Unix milliseconds. */
+export interface SessionSummary {
+  threadId: string;
+  title: string;
+  preview: string | null;
+  cwd: string | null;
+  gitBranch: string | null;
+  model: string | null;
+  reasoningEffort: string | null;
+  threadSource: string | null;
+  createdAt: number;
+  updatedAt: number;
+  tokensUsed: number | null;
+  archived: boolean;
+  cliVersion: string | null;
+  agentNickname: string | null;
+  agentRole: string | null;
+  parentThreadId: string | null;
+}
+
+export interface SessionPage {
+  sessions: SessionSummary[];
+  nextCursor: string | null;
+  available: boolean;
+  warnings: string[];
+}
+
+export interface SessionMeta {
+  model: string | null;
+  reasoningEffort: string | null;
+  cliVersion: string | null;
+  originator: string | null;
+  sandbox: string | null;
+  approvalPolicy: string | null;
+  contextWindow: number | null;
+  gitSha: string | null;
+}
+
+export interface SessionTurn {
+  id: string;
+  /** 1-based position in the thread. */
+  index: number;
+  status: string | null;
+  startedAt: number | null;
+  durationMs: number | null;
+  /** Total tokens the turn used; only known when the session's rollout log is on disk. */
+  tokens: number | null;
+  peakContext: number | null;
+  finalItemId: string | null;
+  /** A `!command` turn: user shell commands with no prompt. */
+  shell: boolean;
+}
+
+export type SessionItemKind =
+  | "user"
+  | "assistant"
+  | "command"
+  | "tool"
+  | "fileChange"
+  | "image"
+  | "agent"
+  | "search"
+  | "plan"
+  | "reasoning"
+  | "compaction"
+  | "other";
+
+export interface SessionFileEdit {
+  path: string;
+  kind: string;
+  movePath: string | null;
+  added: number;
+  removed: number;
+}
+
+/** Kind-specific fields; each kind sets only its own. */
+export interface SessionItemDetail {
+  cwd?: string | null;
+  userShell?: boolean;
+  server?: string | null;
+  app?: string | null;
+  files?: SessionFileEdit[];
+  images?: string[];
+  skills?: string[];
+  path?: string | null;
+  generated?: boolean;
+  threadIds?: string[];
+  action?: string | null;
+  model?: string | null;
+}
+
+export interface SessionItem {
+  id: string;
+  /** 1-based index into the transcript's turns. */
+  turn: number;
+  kind: SessionItemKind;
+  createdAt: number | null;
+  durationMs: number | null;
+  status: string | null;
+  exitCode: number | null;
+  failed: boolean;
+  title: string;
+  text: string | null;
+  phase: string | null;
+  nextCursor: string | null;
+  hasBody: boolean;
+  detail: SessionItemDetail;
+}
+
+export interface SessionTranscript {
+  session: SessionSummary;
+  meta: SessionMeta;
+  turns: SessionTurn[];
+  items: SessionItem[];
+  source: "history" | "log" | "unavailable";
+  rolloutPath: string | null;
+  notices: string[];
+}
+
 export interface ProjectRef {
   root: string;
   trackedBy: Agent[];

@@ -9,6 +9,7 @@
 //! | Subagents | `<codex_home>/agents/*.toml` |
 //! | Hooks | `<codex_home>/hooks.json` + `[hooks.state."<file>:<event>:<i>:<j>"]` trust entries |
 //! | Automations | `<codex_home>/automations/<id>/automation.toml` |
+//! | Sessions | `state_*.sqlite` threads, `thread_history_*.sqlite` items, `sessions/**/rollout-*.jsonl` (read-only, see [`sessions`]) |
 //!
 //! Every reader is lenient: missing files and directories are silent, parse failures become a
 //! [`ScanOut::warn`] and the reader moves on. [`runtime::fetch_mcp_status`] is intentionally not
@@ -26,6 +27,7 @@ pub mod plugins;
 mod run_activity;
 mod run_history;
 pub mod runtime;
+pub mod sessions;
 pub mod settings;
 pub mod skill_policy;
 pub mod skills;

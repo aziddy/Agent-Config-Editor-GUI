@@ -606,6 +606,121 @@ pub struct AutomationRunActivity {
     pub next_cursor: Option<String>,
 }
 
+/// One Codex thread from `state_*.sqlite`. Times are Unix milliseconds.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSummary {
+    pub thread_id: String,
+    pub title: String,
+    pub preview: Option<String>,
+    pub cwd: Option<String>,
+    pub git_branch: Option<String>,
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub thread_source: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub tokens_used: Option<i64>,
+    pub archived: bool,
+    pub cli_version: Option<String>,
+    pub agent_nickname: Option<String>,
+    pub agent_role: Option<String>,
+    pub parent_thread_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionPage {
+    pub sessions: Vec<SessionSummary>,
+    pub next_cursor: Option<String>,
+    pub available: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMeta {
+    pub model: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub cli_version: Option<String>,
+    pub originator: Option<String>,
+    pub sandbox: Option<String>,
+    pub approval_policy: Option<String>,
+    pub context_window: Option<i64>,
+    pub git_sha: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTurn {
+    pub id: String,
+    /// 1-based position in the thread.
+    pub index: usize,
+    pub status: Option<String>,
+    pub started_at: Option<i64>,
+    pub duration_ms: Option<i64>,
+    /// Total tokens the turn used, from the rollout log only (plain or `.zst`).
+    pub tokens: Option<i64>,
+    /// Largest prompt the turn sent, from the rollout log only (plain or `.zst`).
+    pub peak_context: Option<i64>,
+    pub final_item_id: Option<String>,
+    /// A `!command` turn: user shell commands with no prompt.
+    pub shell: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionItemKind {
+    User,
+    Assistant,
+    Command,
+    Tool,
+    FileChange,
+    Image,
+    Agent,
+    Search,
+    Plan,
+    Reasoning,
+    Compaction,
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionItem {
+    pub id: String,
+    /// 1-based index into the transcript's turns.
+    pub turn: usize,
+    pub kind: SessionItemKind,
+    pub created_at: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub status: Option<String>,
+    pub exit_code: Option<i64>,
+    pub failed: bool,
+    /// One-line summary: the command, tool, files or agent.
+    pub title: String,
+    /// Message or plan text, up to one chunk; `next_cursor` continues it.
+    pub text: Option<String>,
+    pub phase: Option<String>,
+    pub next_cursor: Option<String>,
+    /// Output, arguments or diff can be loaded with `get_codex_session_item`.
+    pub has_body: bool,
+    pub detail: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTranscript {
+    pub session: SessionSummary,
+    pub meta: SessionMeta,
+    pub turns: Vec<SessionTurn>,
+    pub items: Vec<SessionItem>,
+    /// `history`, `log` or `unavailable`.
+    pub source: String,
+    pub rollout_path: Option<String>,
+    pub notices: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRef {

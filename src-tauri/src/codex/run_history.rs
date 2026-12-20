@@ -1,4 +1,5 @@
 //! Indexed history reader with an incremental JSONL fallback for older Codex releases.
+//! Codex compresses older rollouts to `.jsonl.zst`; [`LogReader`] reads both forms.
 
 use super::automation_runs::{app_databases, PAGE_SIZE};
 use super::history_db::{columns, db_error, open_read_only, versioned_databases};
@@ -14,24 +15,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "camelCase")]
-enum ItemRef {
+pub(super) enum ItemRef {
     History { turn: String, item: String },
     Log { offset: u64 },
     Saved { role: String },
 }
 
-fn reference(item: ItemRef) -> String {
+pub(super) fn reference(item: ItemRef) -> String {
     serde_json::to_string(&item).expect("item references contain only strings/numbers")
 }
 
-fn history_database(
+pub(super) fn history_database(
     homes: &Homes,
     thread: &str,
     notices: &mut Vec<String>,
@@ -75,7 +76,119 @@ fn history_database(
     None
 }
 
-fn allowed_rollout(homes: &Homes, path: &Path) -> Option<PathBuf> {
+/// A rollout opened for line reads. Offsets count bytes of the uncompressed JSONL in both forms,
+/// so a log item keeps the same id whether or not Codex has compressed its file yet.
+pub(super) struct LogReader {
+    path: PathBuf,
+    inner: LogInner,
+    position: u64,
+}
+
+enum LogInner {
+    Plain(BufReader<File>),
+    Compressed(BufReader<zstd::stream::read::Decoder<'static, BufReader<File>>>),
+}
+
+pub(super) fn is_compressed(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "zst")
+}
+
+impl LogReader {
+    pub(super) fn open(path: &Path) -> AppResult<Self> {
+        let file = File::open(path).map_err(|e| AppError::io(e, path))?;
+        let inner = if is_compressed(path) {
+            let decoder =
+                zstd::stream::read::Decoder::new(file).map_err(|e| AppError::io(e, path))?;
+            LogInner::Compressed(BufReader::with_capacity(1 << 16, decoder))
+        } else {
+            LogInner::Plain(BufReader::with_capacity(1 << 16, file))
+        };
+        Ok(Self {
+            path: path.to_path_buf(),
+            inner,
+            position: 0,
+        })
+    }
+
+    pub(super) fn open_at(path: &Path, offset: u64) -> AppResult<Self> {
+        let mut reader = Self::open(path)?;
+        reader.skip_to(offset)?;
+        Ok(reader)
+    }
+
+    pub(super) fn compressed(&self) -> bool {
+        matches!(self.inner, LogInner::Compressed(_))
+    }
+
+    /// Moves to an uncompressed byte offset. A compressed stream cannot seek: moving back
+    /// reopens it, and moving forward decompresses and discards the bytes in between.
+    pub(super) fn skip_to(&mut self, offset: u64) -> AppResult<()> {
+        if self.compressed() && offset < self.position {
+            *self = Self::open(&self.path)?;
+        }
+        let path = &self.path;
+        match &mut self.inner {
+            LogInner::Plain(reader) => {
+                reader
+                    .seek(SeekFrom::Start(offset))
+                    .map_err(|e| AppError::io(e, path))?;
+            }
+            LogInner::Compressed(reader) => {
+                let wanted = offset - self.position;
+                let skipped = io::copy(&mut reader.by_ref().take(wanted), &mut io::sink())
+                    .map_err(|e| AppError::io(e, path))?;
+                if skipped < wanted {
+                    return Err(AppError::parse(
+                        "This conversation item changed; refresh the run",
+                        path,
+                    ));
+                }
+            }
+        }
+        self.position = offset;
+        Ok(())
+    }
+
+    /// Reads through the next newline, like [`BufRead::read_until`].
+    pub(super) fn read_line(&mut self, line: &mut Vec<u8>) -> io::Result<usize> {
+        let length = match &mut self.inner {
+            LogInner::Plain(reader) => reader.read_until(b'\n', line)?,
+            LogInner::Compressed(reader) => reader.read_until(b'\n', line)?,
+        };
+        self.position += length as u64;
+        Ok(length)
+    }
+
+    /// The visible conversation item recorded on the line at the current offset.
+    pub(super) fn read_item(&mut self) -> AppResult<Value> {
+        self.read_record()?
+            .ok_or_else(|| AppError::invalid("This record is not visible conversation activity"))
+    }
+
+    /// Like [`Self::read_item`], with `None` for a record that is never shown, such as
+    /// developer instructions, so callers can tell it apart from unreadable data.
+    pub(super) fn read_record(&mut self) -> AppResult<Option<Value>> {
+        let mut line = Vec::new();
+        self.read_line(&mut line)
+            .map_err(|e| AppError::io(e, &self.path))?;
+        let record = serde_json::from_slice(&line).map_err(|_| {
+            AppError::parse(
+                "This conversation item changed; refresh the run",
+                &self.path,
+            )
+        })?;
+        Ok(recorded_item(&record).map(|(item, _)| item))
+    }
+}
+
+/// The `.zst` file Codex writes when it compresses a rollout.
+fn compressed_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".zst");
+    PathBuf::from(name)
+}
+
+pub(super) fn allowed_rollout(homes: &Homes, path: &Path) -> Option<PathBuf> {
     let root = homes.codex_home.canonicalize().ok()?;
     let path = path.canonicalize().ok()?;
     (path.is_file()
@@ -84,7 +197,7 @@ fn allowed_rollout(homes: &Homes, path: &Path) -> Option<PathBuf> {
     .then_some(path)
 }
 
-fn rollout_path(homes: &Homes, thread: &str) -> Option<PathBuf> {
+pub(super) fn rollout_path(homes: &Homes, thread: &str) -> Option<PathBuf> {
     for path in versioned_databases(homes, "state_") {
         let Ok(conn) = open_read_only(&path) else {
             continue;
@@ -103,7 +216,10 @@ fn rollout_path(homes: &Homes, thread: &str) -> Option<PathBuf> {
             } else {
                 homes.codex_home.join(path)
             };
-            if let Some(path) = allowed_rollout(homes, &path) {
+            // Prefer the plain log while it exists; Codex removes it once compressed.
+            if let Some(path) = allowed_rollout(homes, &path)
+                .or_else(|| allowed_rollout(homes, &compressed_path(&path)))
+            {
                 return Some(path);
             }
         }
@@ -117,17 +233,27 @@ fn rollout_path(homes: &Homes, thread: &str) -> Option<PathBuf> {
         return None;
     }
     let suffix = format!("-{thread}.jsonl");
+    let compressed = format!("{suffix}.zst");
     for directory in ["sessions", "archived_sessions"] {
         for entry in walkdir::WalkDir::new(homes.codex_home.join(directory))
             .max_depth(5)
             .into_iter()
             .filter_map(Result::ok)
         {
-            if entry.file_type().is_file() && entry.file_name().to_string_lossy().ends_with(&suffix)
-            {
-                if let Some(path) = allowed_rollout(homes, entry.path()) {
-                    return Some(path);
-                }
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy();
+            let found = if name.ends_with(&suffix) {
+                allowed_rollout(homes, entry.path())
+            } else if name.ends_with(&compressed) {
+                allowed_rollout(homes, &entry.path().with_extension(""))
+                    .or_else(|| allowed_rollout(homes, entry.path()))
+            } else {
+                None
+            };
+            if found.is_some() {
+                return found;
             }
         }
     }
@@ -147,7 +273,7 @@ struct DbItem {
     created_at: Option<i64>,
 }
 
-fn indexed_body(
+pub(super) fn indexed_body(
     conn: &Connection,
     path: &Path,
     thread: &str,
@@ -344,32 +470,18 @@ fn recorded_item(record: &Value) -> Option<(Value, bool)> {
     }
 }
 
-fn read_log_item(path: &Path, offset: u64) -> AppResult<Value> {
-    let file = File::open(path).map_err(|e| AppError::io(e, path))?;
-    let mut reader = BufReader::new(file);
-    reader
-        .seek(SeekFrom::Start(offset))
-        .map_err(|e| AppError::io(e, path))?;
-    let mut line = Vec::new();
-    reader
-        .read_until(b'\n', &mut line)
-        .map_err(|e| AppError::io(e, path))?;
-    let record = serde_json::from_slice(&line)
-        .map_err(|_| AppError::parse("This conversation item changed; refresh the run", path))?;
-    recorded_item(&record)
-        .map(|(item, _)| item)
-        .ok_or_else(|| AppError::invalid("This record is not visible conversation activity"))
+pub(super) fn read_log_item(path: &Path, offset: u64) -> AppResult<Value> {
+    LogReader::open_at(path, offset)?.read_item()
 }
 
 fn initial_user(path: &Path) -> AppResult<Option<RunConversationItem>> {
-    let file = File::open(path).map_err(|e| AppError::io(e, path))?;
-    let mut reader = BufReader::new(file);
+    let mut reader = LogReader::open(path)?;
     let mut offset = 0;
     let mut line = Vec::new();
     for _ in 0..64 {
         line.clear();
         let length = reader
-            .read_until(b'\n', &mut line)
+            .read_line(&mut line)
             .map_err(|e| AppError::io(e, path))?;
         if length == 0 {
             break;
@@ -443,9 +555,12 @@ fn log_index(path: &Path) -> AppResult<LogIndex> {
     };
     #[cfg(not(unix))]
     let file_id = 0;
+    let changed = metadata.len() != index.file_size || modified != index.modified;
     if metadata.len() < index.file_size
         || (index.modified.is_some() && file_id != index.file_id)
         || (metadata.len() == index.file_size && modified != index.modified)
+        // A compressed log is written whole and never appended to.
+        || (changed && index.modified.is_some() && is_compressed(path))
     {
         let generation = index.generation + 1;
         *index = LogIndex {
@@ -456,11 +571,7 @@ fn log_index(path: &Path) -> AppResult<LogIndex> {
     if index.file_size == metadata.len() && index.modified == modified {
         return Ok(index.clone());
     }
-    let file = File::open(path).map_err(|e| AppError::io(e, path))?;
-    let mut reader = BufReader::new(file);
-    reader
-        .seek(SeekFrom::Start(index.scanned))
-        .map_err(|e| AppError::io(e, path))?;
+    let mut reader = LogReader::open_at(path, index.scanned)?;
     let mut line = Vec::new();
     let mut ids: HashMap<String, usize> = index
         .entries
@@ -471,9 +582,15 @@ fn log_index(path: &Path) -> AppResult<LogIndex> {
     loop {
         line.clear();
         let offset = index.scanned;
-        let length = reader
-            .read_until(b'\n', &mut line)
-            .map_err(|e| AppError::io(e, path))?;
+        let length = match reader.read_line(&mut line) {
+            Ok(length) => length,
+            // Damaged compressed data cannot be read past, and the file will not grow.
+            Err(_) if reader.compressed() => {
+                index.malformed += 1;
+                break;
+            }
+            Err(error) => return Err(AppError::io(error, path)),
+        };
         if length == 0 || line.last() != Some(&b'\n') {
             break;
         }

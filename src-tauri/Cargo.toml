@@ -39,6 +39,7 @@ chrono = "0.4"
 log = "0.4"
 env_logger = "0.11"
 rusqlite = { version = "0.37", features = ["bundled"] }
+zstd = { version = "0.14.5", default-features = false }
 
 [dev-dependencies]
 pretty_assertions = "1"
