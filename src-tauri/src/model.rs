@@ -721,33 +721,51 @@ pub struct SessionTranscript {
     pub notices: Vec<String>,
 }
 
-/// MCP calls Codex recorded in a recent window, grouped by server, and by connector for
-/// ChatGPT apps, which all run through the `codex_apps` server.
+/// MCP calls Claude Code and Codex recorded in a recent window, grouped by agent and server, and
+/// by connector for ChatGPT apps (Codex's `codex_apps` server) and claude.ai connectors.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpUsageReport {
     pub days: u32,
     /// Start of the window, ms since the epoch.
     pub since: i64,
-    /// Sessions updated in the window, and how many of those the indexed history holds.
-    pub sessions: usize,
-    pub indexed_sessions: usize,
+    /// What each agent's history covered.
+    pub sources: Vec<McpUsageSource>,
     pub servers: Vec<McpServerUsage>,
-    pub available: bool,
     pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct McpUsageSource {
+    pub agent: Agent,
+    /// Whether the agent's history was found at all.
+    pub available: bool,
+    /// Sessions active in the window, and how many of those could be read.
+    pub sessions: usize,
+    pub read_sessions: usize,
+    /// For agents that delete old history: last write of the stalest history file still on disk,
+    /// ms since the epoch. Claude Code removes transcripts not written for `cleanupPeriodDays`
+    /// (30 by default), so sessions idle since before this are gone.
+    pub oldest: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct McpServerUsage {
+    pub agent: Agent,
+    /// The server name as the agent records it: Codex's configured name; for Claude Code the
+    /// normalized name in `mcp__<server>__<tool>`, such as `plugin_github_github`.
     pub server: String,
-    /// Connector name, such as `Linear`, for `codex_apps` calls that record it.
+    /// Connector name, such as `Linear`: Codex `codex_apps` calls that record it, and claude.ai
+    /// connectors (`claude_ai_<name>`).
     pub app: Option<String>,
     pub plugin_id: Option<String>,
     pub calls: usize,
     pub failed: usize,
-    /// Calls to tools that do not declare themselves read-only.
-    pub writes: usize,
+    /// Calls to tools that do not declare themselves read-only; `None` when the agent does not
+    /// record the hint (Claude Code).
+    pub writes: Option<usize>,
     pub sessions: usize,
     pub last_used: i64,
     pub tools: Vec<McpToolUsage>,
@@ -760,14 +778,20 @@ pub struct McpToolUsage {
     pub name: String,
     pub calls: usize,
     pub failed: usize,
-    pub writes: usize,
+    pub writes: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpSessionUse {
-    pub thread_id: String,
+    pub agent: Agent,
+    /// Codex thread id or Claude Code session id.
+    pub session_id: String,
     pub title: String,
+    /// Working directory the session ran in, when recorded.
+    pub project: Option<String>,
+    /// Claude Code transcript file; Codex sessions open in the app's session viewer instead.
+    pub transcript: Option<String>,
     pub calls: usize,
     pub last_used: i64,
 }

@@ -4,33 +4,18 @@
 //! `codex_apps` server and record the connector in `appContext.appName`. Only those small fields
 //! are extracted in SQL, so tool arguments and results never leave the database. Calls are cached
 //! per thread until the thread's `updated_at` changes, so a refresh reads only active threads.
+//! Grouping across agents happens in [`crate::mcp_usage`].
 
 use super::history_db::{db_error, open_read_only, versioned_databases};
 use super::sessions::threads_updated_since;
 use crate::error::{AppError, AppResult};
 use crate::fsutil::Homes;
-use crate::model::{McpServerUsage, McpSessionUse, McpToolUsage, McpUsageReport};
+use crate::mcp_usage::{Call, Tally, DAY_MS, MAX_DAYS};
+use crate::model::{Agent, McpUsageSource};
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-
-/// Longer windows would read most of a multi-gigabyte history on first use.
-pub const MAX_DAYS: u32 = 90;
-const DAY_MS: i64 = 86_400_000;
-const RECENT_SESSIONS: usize = 5;
-const TOP_TOOLS: usize = 30;
-
-#[derive(Clone)]
-struct Call {
-    server: String,
-    app: Option<String>,
-    plugin: Option<String>,
-    tool: String,
-    failed: bool,
-    write: bool,
-    at: i64,
-}
 
 struct ThreadCalls {
     updated: i64,
@@ -100,53 +85,37 @@ fn thread_calls(databases: &[(PathBuf, Connection)], thread: &str) -> AppResult<
     Ok(None)
 }
 
-#[derive(Default)]
-struct Group {
-    plugin: Option<String>,
-    calls: usize,
-    failed: usize,
-    writes: usize,
-    last_used: i64,
-    tools: HashMap<String, (usize, usize, usize)>,
-    sessions: HashMap<String, (usize, i64)>,
-}
-
-/// MCP calls in the last `days` days, grouped by server and connector, busiest first.
-pub fn mcp_usage(homes: &Homes, days: u32) -> AppResult<McpUsageReport> {
-    if days == 0 || days > MAX_DAYS {
-        return Err(AppError::invalid(format!(
-            "Choose a window between 1 and {MAX_DAYS} days"
-        )));
-    }
-    let now = chrono::Utc::now().timestamp_millis();
-    let since = now - i64::from(days) * DAY_MS;
-    let mut report = McpUsageReport {
-        days,
-        since,
-        sessions: 0,
-        indexed_sessions: 0,
-        servers: Vec::new(),
+/// Feeds calls from Codex threads updated since `since` into `tally`.
+pub(crate) fn collect(
+    homes: &Homes,
+    since: i64,
+    now: i64,
+    tally: &mut Tally,
+    warnings: &mut Vec<String>,
+) -> AppResult<McpUsageSource> {
+    let mut source = McpUsageSource {
+        agent: Agent::Codex,
         available: false,
-        warnings: Vec::new(),
+        sessions: 0,
+        read_sessions: 0,
+        oldest: None,
     };
-    let Some(threads) = threads_updated_since(homes, since, &mut report.warnings) else {
-        return Ok(report);
+    let Some(threads) = threads_updated_since(homes, since, warnings) else {
+        return Ok(source);
     };
     let mut databases = Vec::new();
     for path in versioned_databases(homes, "thread_history_") {
         match open_read_only(&path) {
             Ok(conn) => databases.push((path, conn)),
-            Err(error) => report.warnings.push(error.to_string()),
+            Err(error) => warnings.push(error.to_string()),
         }
     }
     if databases.is_empty() {
-        report
-            .warnings
-            .push("Codex's indexed history was not found.".to_string());
-        return Ok(report);
+        warnings.push("Codex's indexed history was not found.".to_string());
+        return Ok(source);
     }
-    report.available = true;
-    report.sessions = threads.len();
+    source.available = true;
+    source.sessions = threads.len();
 
     let mut caches = CACHE
         .get_or_init(|| Mutex::new(HashMap::new()))
@@ -155,7 +124,6 @@ pub fn mcp_usage(homes: &Homes, days: u32) -> AppResult<McpUsageReport> {
     let cache = caches.entry(homes.codex_home.clone()).or_default();
     // Threads idle for longer than any window are never read again.
     cache.retain(|_, entry| entry.updated >= now - i64::from(MAX_DAYS) * DAY_MS);
-    let mut groups: HashMap<(String, Option<String>), Group> = HashMap::new();
     for thread in &threads {
         let fresh = cache
             .get(&thread.thread_id)
@@ -176,7 +144,7 @@ pub fn mcp_usage(homes: &Homes, days: u32) -> AppResult<McpUsageReport> {
                     cache.remove(&thread.thread_id);
                 }
                 Err(error) => {
-                    report.warnings.push(error.to_string());
+                    warnings.push(error.to_string());
                     break;
                 }
             }
@@ -184,81 +152,20 @@ pub fn mcp_usage(homes: &Homes, days: u32) -> AppResult<McpUsageReport> {
         let Some(entry) = cache.get(&thread.thread_id) else {
             continue;
         };
-        report.indexed_sessions += 1;
-        for call in entry.calls.iter().filter(|call| call.at >= since) {
-            let group = groups
-                .entry((call.server.clone(), call.app.clone()))
-                .or_default();
-            group.plugin = group.plugin.take().or_else(|| call.plugin.clone());
-            group.calls += 1;
-            group.failed += usize::from(call.failed);
-            group.writes += usize::from(call.write);
-            group.last_used = group.last_used.max(call.at);
-            let tool = group.tools.entry(call.tool.clone()).or_default();
-            tool.0 += 1;
-            tool.1 += usize::from(call.failed);
-            tool.2 += usize::from(call.write);
-            let session = group.sessions.entry(thread.thread_id.clone()).or_default();
-            session.0 += 1;
-            session.1 = session.1.max(call.at);
+        source.read_sessions += 1;
+        if entry.calls.is_empty() {
+            continue;
         }
+        for call in &entry.calls {
+            tally.add(Agent::Codex, &thread.thread_id, call);
+        }
+        tally.describe(
+            Agent::Codex,
+            &thread.thread_id,
+            thread.title.clone(),
+            thread.cwd.clone(),
+            None,
+        );
     }
-    drop(caches);
-
-    let titles: HashMap<&str, &str> = threads
-        .iter()
-        .map(|thread| (thread.thread_id.as_str(), thread.title.as_str()))
-        .collect();
-    report.servers = groups
-        .into_iter()
-        .map(|((server, app), group)| {
-            let mut tools: Vec<McpToolUsage> = group
-                .tools
-                .into_iter()
-                .map(|(name, (calls, failed, writes))| McpToolUsage {
-                    name,
-                    calls,
-                    failed,
-                    writes,
-                })
-                .collect();
-            tools.sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.name.cmp(&b.name)));
-            tools.truncate(TOP_TOOLS);
-            let sessions = group.sessions.len();
-            let mut recent: Vec<McpSessionUse> = group
-                .sessions
-                .into_iter()
-                .map(|(thread_id, (calls, last_used))| McpSessionUse {
-                    title: titles
-                        .get(thread_id.as_str())
-                        .map(|title| title.to_string())
-                        .unwrap_or_else(|| thread_id.clone()),
-                    thread_id,
-                    calls,
-                    last_used,
-                })
-                .collect();
-            recent.sort_by_key(|session| std::cmp::Reverse(session.last_used));
-            recent.truncate(RECENT_SESSIONS);
-            McpServerUsage {
-                server,
-                app,
-                plugin_id: group.plugin,
-                calls: group.calls,
-                failed: group.failed,
-                writes: group.writes,
-                sessions,
-                last_used: group.last_used,
-                tools,
-                recent,
-            }
-        })
-        .collect();
-    report.servers.sort_by(|a, b| {
-        b.calls
-            .cmp(&a.calls)
-            .then_with(|| a.server.cmp(&b.server))
-            .then_with(|| a.app.cmp(&b.app))
-    });
-    Ok(report)
+    Ok(source)
 }

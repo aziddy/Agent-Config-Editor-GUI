@@ -12,6 +12,7 @@
 //! | `~/.claude/plugins/*` registry, marketplaces, cache dirs and their contributions | [`plugins`] |
 //! | `skills/*/SKILL.md` at user, project and plugin scope | [`skills`] |
 //! | `agents/*.md` and `commands/**/*.md` at user, project and plugin scope | [`agents_commands`] |
+//! | MCP calls in `~/.claude/projects/**/*.jsonl` transcripts (read-only usage, see [`crate::mcp_usage`]) | [`mcp_usage`] |
 //!
 //! Every file read is hashed into `ScanOut::file_hashes`; every parse failure becomes a warning
 //! and the scan continues. Missing files and directories are normal and never warn.
@@ -24,6 +25,7 @@ pub(crate) mod bundled_skills;
 pub mod hooks;
 pub mod mcp;
 pub mod mcp_json;
+pub mod mcp_usage;
 pub mod plugins;
 pub mod settings;
 pub mod skills;

@@ -479,38 +479,53 @@ export interface McpToolUsage {
   name: string;
   calls: number;
   failed: number;
-  writes: number;
+  /** `null` when the agent does not record read-only hints (Claude Code). */
+  writes: number | null;
 }
 
 export interface McpSessionUse {
-  threadId: string;
+  agent: Agent;
+  /** Codex thread id or Claude Code session id. */
+  sessionId: string;
   title: string;
+  project: string | null;
+  /** Claude Code transcript file; Codex sessions open in the session viewer instead. */
+  transcript: string | null;
   calls: number;
   lastUsed: number;
 }
 
 export interface McpServerUsage {
+  agent: Agent;
+  /** Codex: the configured name. Claude Code: the normalized name, e.g. `plugin_github_github`. */
   server: string;
-  /** Connector name for `codex_apps` calls, such as "Linear". */
+  /** Connector name, such as "Linear": Codex `codex_apps` calls and claude.ai connectors. */
   app: string | null;
   pluginId: string | null;
   calls: number;
   failed: number;
-  /** Calls to tools that do not declare themselves read-only. */
-  writes: number;
+  /** Calls to tools that do not declare themselves read-only; `null` when not recorded. */
+  writes: number | null;
   sessions: number;
   lastUsed: number;
   tools: McpToolUsage[];
   recent: McpSessionUse[];
 }
 
+export interface McpUsageSource {
+  agent: Agent;
+  available: boolean;
+  sessions: number;
+  readSessions: number;
+  /** Last write of the stalest history file, for agents that delete old history. */
+  oldest: number | null;
+}
+
 export interface McpUsageReport {
   days: number;
   since: number;
-  sessions: number;
-  indexedSessions: number;
+  sources: McpUsageSource[];
   servers: McpServerUsage[];
-  available: boolean;
   warnings: string[];
 }
 

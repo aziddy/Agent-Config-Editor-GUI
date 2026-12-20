@@ -10,7 +10,7 @@
 //! | Hooks | `<codex_home>/hooks.json` + `[hooks.state."<file>:<event>:<i>:<j>"]` trust entries |
 //! | Automations | `<codex_home>/automations/<id>/automation.toml` |
 //! | Sessions | `state_*.sqlite` threads, `thread_history_*.sqlite` items, `sessions/**/rollout-*.jsonl` (read-only, see [`sessions`]) |
-//! | MCP usage | `mcpToolCall` items in `thread_history_*.sqlite` for recently updated threads (read-only, see [`mcp_usage`]) |
+//! | MCP usage | `mcpToolCall` items in `thread_history_*.sqlite` for recently updated threads (read-only, grouped with Claude Code's in [`crate::mcp_usage`]) |
 //!
 //! Every reader is lenient: missing files and directories are silent, parse failures become a
 //! [`ScanOut::warn`] and the reader moves on. [`runtime::fetch_mcp_status`] is intentionally not

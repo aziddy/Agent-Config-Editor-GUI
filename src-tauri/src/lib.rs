@@ -6,6 +6,7 @@ pub mod error;
 pub mod fsutil;
 pub mod loadmap;
 pub mod markdown;
+pub mod mcp_usage;
 pub mod memories;
 pub mod model;
 pub mod scan;

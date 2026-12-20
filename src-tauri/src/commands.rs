@@ -134,7 +134,7 @@ pub async fn list_codex_sessions(
 #[tauri::command]
 pub async fn get_mcp_usage(state: State<'_, AppState>, days: u32) -> AppResult<McpUsageReport> {
     let homes = state.homes.clone();
-    tauri::async_runtime::spawn_blocking(move || codex::mcp_usage::mcp_usage(&homes, days))
+    tauri::async_runtime::spawn_blocking(move || crate::mcp_usage::mcp_usage(&homes, days))
         .await
         .map_err(|_| AppError::conflict("MCP usage reader could not finish"))?
 }
