@@ -1,6 +1,15 @@
 # Agent Config Editor
 
-A desktop app for seeing and editing everything you have configured for **Claude Code** and **OpenAI Codex CLI** on your machine: skills, MCP servers, plugins, subagents, slash commands, hooks and Codex automations. Filter by agent, kind and scope; toggle what can be toggled; edit with forms or a raw editor; reveal any entity in Finder or open it in your editor.
+A desktop app for seeing and editing everything you have configured for **Claude Code** and **OpenAI Codex CLI** on your machine: skills, MCP servers, plugins, subagents, slash commands, hooks and Codex automations. Filter by agent, kind and scope; toggle what can be toggled; edit with forms or a raw editor; reveal any entity in Finder or open it in your editor. **Codex Settings** edits `~/.codex/config.toml` through explained controls that show each default. **Load map** shows what an agent would load if it started in a given folder, why, and what it gets again after it compacts a long conversation. **Codex Sessions** opens past Codex sessions read-only, as a chat or as the raw log.
+
+<p align="center">
+  <a href="docs/images/skills.png"><img src="docs/images/skills.png" width="49%" alt="Skills page: a list of Codex and shared skills with on/off switches, and the selected skill’s details"></a>
+  <a href="docs/images/load-map.png"><img src="docs/images/load-map.png" width="49%" alt="Load map: the files Codex loads when it starts in a project, with AGENTS.md selected and what comes back after compaction"></a>
+  <a href="docs/images/codex-settings.png"><img src="docs/images/codex-settings.png" width="49%" alt="Codex Settings: model and agent settings, each with its default"></a>
+  <a href="docs/images/codex-sessions.png"><img src="docs/images/codex-sessions.png" width="49%" alt="Codex Sessions: a past session as a chat, with a tool call opened"></a>
+</p>
+
+<sub>Screenshots use invented demo data, built by [`scripts/demo-home.py`](scripts/demo-home.py).</sub>
 
 Choose **Agents Shared** in the sidebar to browse shared skills. **User** shows `~/.agents/skills/` and **Projects** shows `.agents/skills/` in projects tracked by either Claude Code or Codex. Shared skills appear under **All** and **Agents Shared** only. **New skill** defaults to the selected shared location and previews the path and file contents before you apply the change. Editing a shared file affects every tool that reads it. Its enable switch controls Codex only.
 

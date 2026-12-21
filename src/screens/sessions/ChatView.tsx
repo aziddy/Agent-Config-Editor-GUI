@@ -458,7 +458,7 @@ function UserBubble({ item, context, focused }: ItemProps) {
           focused && "ring-2 ring-codex/50",
         )}
       >
-        {(item.detail.skills?.length || item.detail.images?.length) && (
+        {Boolean(item.detail.skills?.length || item.detail.images?.length) && (
           <div className="flex flex-wrap gap-1">
             {item.detail.skills?.map((skill) => (
               <span

@@ -572,7 +572,7 @@ export function Flow({
   const related = stepRelated(map, selection, showDims);
   return (
     <div ref={scope} className="relative">
-      <div className="pointer-events-none sticky top-2 z-20 flex h-0 justify-center">
+      <div className="pointer-events-none sticky top-2 z-20 flex h-0 items-start justify-center">
         {edges.above && (
           <EdgePill
             el={edges.above}
