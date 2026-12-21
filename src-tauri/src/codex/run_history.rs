@@ -197,6 +197,18 @@ pub(super) fn allowed_rollout(homes: &Homes, path: &Path) -> Option<PathBuf> {
     .then_some(path)
 }
 
+/// The log at a `threads.rollout_path` value, or the `.zst` copy once Codex has compressed it.
+pub(super) fn recorded_rollout(homes: &Homes, raw: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(raw);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        homes.codex_home.join(path)
+    };
+    // Prefer the plain log while it exists; Codex removes it once compressed.
+    allowed_rollout(homes, &path).or_else(|| allowed_rollout(homes, &compressed_path(&path)))
+}
+
 pub(super) fn rollout_path(homes: &Homes, thread: &str) -> Option<PathBuf> {
     for path in versioned_databases(homes, "state_") {
         let Ok(conn) = open_read_only(&path) else {
@@ -209,19 +221,12 @@ pub(super) fn rollout_path(homes: &Homes, thread: &str) -> Option<PathBuf> {
                 |row| row.get(0),
             )
             .optional();
-        if let Ok(Some(raw)) = value {
-            let path = PathBuf::from(raw);
-            let path = if path.is_absolute() {
-                path
-            } else {
-                homes.codex_home.join(path)
-            };
-            // Prefer the plain log while it exists; Codex removes it once compressed.
-            if let Some(path) = allowed_rollout(homes, &path)
-                .or_else(|| allowed_rollout(homes, &compressed_path(&path)))
-            {
-                return Some(path);
-            }
+        if let Some(path) = value
+            .ok()
+            .flatten()
+            .and_then(|raw| recorded_rollout(homes, &raw))
+        {
+            return Some(path);
         }
     }
     // Pending placeholders have no conversation, and must not trigger a recursive file search.

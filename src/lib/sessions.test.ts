@@ -55,6 +55,7 @@ function summary(threadId: string, updatedAt: number): SessionSummary {
     agentNickname: null,
     agentRole: null,
     parentThreadId: null,
+    forkedFrom: null,
   };
 }
 
@@ -210,6 +211,7 @@ describe("session formatting", () => {
       items: [item("c", "command", { failed: true }), item("p", "fileChange", { detail: { files: [] } })],
       source: "history",
       rolloutPath: null,
+      fork: null,
       notices: [],
     };
     expect(sessionStats(transcript)).toMatchObject({

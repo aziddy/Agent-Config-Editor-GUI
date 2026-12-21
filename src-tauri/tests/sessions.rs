@@ -866,6 +866,194 @@ fn damaged_compressed_logs_keep_what_was_read() {
 }
 
 #[test]
+fn forks_name_their_parent_and_leave_out_what_they_carried_over() {
+    use SessionItemKind::*;
+    let f = Fixture::new();
+    let parent = "01a00000-0000-7000-8000-0000000000f1";
+    let fork = "01a00000-0000-7000-8000-0000000000f2";
+    let child = "01a00000-0000-7000-8000-0000000000f3";
+    let grandchild = "01a00000-0000-7000-8000-0000000000f4";
+    let user = |turn: &str, id: &str, text: &str| {
+        item_event(
+            turn,
+            json!({"type": "UserMessage", "id": id, "content": [{"type": "text", "text": text}]}),
+            100,
+            100,
+        )
+    };
+    let answer = |turn: &str, id: &str, text: &str| {
+        item_event(
+            turn,
+            json!({"type": "AgentMessage", "id": id, "content": [{"type": "Text", "text": text}], "phase": "final_answer"}),
+            200,
+            200,
+        )
+    };
+    let started = |turn: &str| {
+        record(
+            "event_msg",
+            json!({"type": "task_started", "turn_id": turn, "started_at": 1_797_000_000}),
+        )
+    };
+
+    // The parent is indexed, with three turns.
+    f.thread(parent, 1_000, "user", &[]);
+    let db = f.history();
+    for (ordinal, turn) in [(1, "turn-p1"), (10, "turn-p2"), (20, "turn-p3")] {
+        db.execute(
+            "INSERT INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?1, ?2, ?3, 'completed')",
+            params![parent, turn, ordinal],
+        )
+        .unwrap();
+        indexed(
+            &db,
+            parent,
+            turn,
+            ordinal + 1,
+            json!({"type": "userMessage", "id": format!("u-{turn}"), "content": [{"type": "text", "text": "parent prompt"}]}),
+            (1000, 1000),
+        );
+    }
+    indexed(
+        &db,
+        parent,
+        "turn-p2",
+        12,
+        json!({"type": "mcpToolCall", "id": "call-p2", "server": "docs", "tool": "search", "status": "completed"}),
+        (1000, 1100),
+    );
+
+    // A fork made after the parent's second turn: its log starts with carried-over context.
+    let fork_log = f.rollout(
+        fork,
+        &[
+            record(
+                "session_meta",
+                json!({"id": fork, "forked_from_id": parent, "forked_from_ordinal_exclusive": 15,
+                "base_instructions": {"text": "long instructions"}}),
+            ),
+            record(
+                "response_item",
+                json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "carried prompt"}]}),
+            ),
+            record("compacted", json!({"message": "summary", "replacement_history": []})),
+            started("turn-f1"),
+            user("turn-f1", "u-f1", "Try the other approach"),
+            answer("turn-f1", "a-f1", "Done another way."),
+        ],
+    );
+    f.thread(
+        fork,
+        3_000,
+        "user",
+        &[("rollout_path", fork_log.to_str().unwrap())],
+    );
+
+    // A subagent of the fork, compressed. Its log starts with turns copied from the parent (one
+    // with the parent's MCP call) under new turn ids; Codex marks where its own records start.
+    let at = |ordinal: i64, line: String| {
+        line.replacen("\"ordinal\":0", &format!("\"ordinal\":{ordinal}"), 1)
+    };
+    let child_lines = [
+        record(
+            "session_meta",
+            json!({"id": child, "forked_from_id": fork, "subagent_history_start_ordinal": 6,
+            "source": {"subagent": {"thread_spawn": {"parent_thread_id": fork}}}}),
+        ),
+        at(1, started("turn-copy-1")),
+        at(2, user("turn-copy-1", "u-turn-p2", "parent prompt")),
+        at(
+            3,
+            item_event(
+                "turn-copy-1",
+                json!({"type": "McpToolCall", "id": "call-p2", "server": "docs", "tool": "search", "status": "completed"}),
+                300,
+                400,
+            ),
+        ),
+        at(4, started("turn-copy-2")),
+        at(5, user("turn-copy-2", "u-f1", "Try the other approach")),
+        at(6, started("turn-c1")),
+        at(7, user("turn-c1", "u-c1", "Review the change")),
+        at(8, answer("turn-c1", "a-c1", "Looks right.")),
+    ];
+    let child_log = f.compressed_rollout(child, &[&child_lines]);
+    f.thread(
+        child,
+        4_000,
+        "subagent",
+        &[("rollout_path", child_log.to_str().unwrap())],
+    );
+    f.state
+        .execute(
+            "INSERT INTO thread_spawn_edges VALUES (?1, ?2, 'completed')",
+            params![fork, child],
+        )
+        .unwrap();
+
+    // A fork whose log names a parent that no longer exists keeps its own turns.
+    let orphan_log = f.rollout(
+        grandchild,
+        &[
+            record(
+                "session_meta",
+                json!({"id": grandchild, "forked_from_id": "01a00000-0000-7000-8000-0000000000ff"}),
+            ),
+            started("turn-g1"),
+            user("turn-g1", "u-g1", "Keep going"),
+        ],
+    );
+    f.thread(
+        grandchild,
+        2_000,
+        "user",
+        &[("rollout_path", orphan_log.to_str().unwrap())],
+    );
+
+    let page = list_sessions(&f.homes, "", false, true, None).unwrap();
+    let forked: BTreeMap<_, _> = page
+        .sessions
+        .iter()
+        .map(|s| (s.thread_id.as_str(), s.forked_from.as_deref()))
+        .collect();
+    assert_eq!(forked[parent], None);
+    assert_eq!(forked[fork], Some(parent));
+    assert_eq!(forked[child], Some(fork));
+
+    let t = session(&f.homes, fork).unwrap();
+    assert_eq!(t.source, "log");
+    assert_eq!(t.session.forked_from.as_deref(), Some(parent));
+    let origin = t.fork.as_ref().unwrap();
+    assert_eq!(origin.parent_thread_id, parent);
+    assert_eq!(
+        origin.parent_title.as_deref(),
+        Some(format!("Session {parent}").as_str())
+    );
+    assert_eq!(origin.parent_turns, Some(2));
+    assert_eq!(kinds(&t), [User, Assistant]);
+    assert_eq!(t.turns.len(), 1);
+    assert_eq!(find(&t, User).title, "Try the other approach");
+
+    // The copied turns are left out, though their turn ids match nothing in the parent.
+    let t = session(&f.homes, child).unwrap();
+    assert_eq!(t.source, "log");
+    assert_eq!(t.session.parent_thread_id.as_deref(), Some(fork));
+    assert_eq!(t.fork.as_ref().unwrap().parent_turns, None);
+    assert_eq!(kinds(&t), [User, Assistant]);
+    assert_eq!(t.turns.len(), 1);
+    assert_eq!(find(&t, User).title, "Review the change");
+    assert!(t.items.iter().all(|item| item.kind != Tool));
+
+    let t = session(&f.homes, grandchild).unwrap();
+    assert_eq!(t.fork.as_ref().unwrap().parent_title, None);
+    assert_eq!(kinds(&t), [User]);
+
+    // The parent itself is not a fork.
+    let t = session(&f.homes, parent).unwrap();
+    assert!(t.fork.is_none() && t.session.forked_from.is_none());
+}
+
+#[test]
 fn rejects_unsafe_ids() {
     let f = Fixture::new();
     for id in ["", "../state_5", "a/b", "id with space"] {
@@ -882,11 +1070,15 @@ fn live_sessions_are_readable() {
     let started = Instant::now();
     let page = list_sessions(&homes, "", false, false, None).unwrap();
     println!(
-        "listed {} sessions in {:?}, more: {}, warnings: {}",
+        "listed {} sessions in {:?}, more: {}, warnings: {}, forks: {}",
         page.sessions.len(),
         started.elapsed(),
         page.next_cursor.is_some(),
-        page.warnings.len()
+        page.warnings.len(),
+        page.sessions
+            .iter()
+            .filter(|s| s.forked_from.is_some())
+            .count(),
     );
     let mut ids: Vec<String> = std::env::var("ACE_SESSION_IDS")
         .map(|ids| ids.split(',').map(str::to_owned).collect())
@@ -910,8 +1102,12 @@ fn live_sessions_are_readable() {
             .rollout_path
             .as_deref()
             .is_some_and(|path| path.ends_with(".zst"));
+        let fork = transcript
+            .fork
+            .as_ref()
+            .map(|fork| (fork.parent_title.is_some(), fork.parent_turns));
         println!(
-            "{id}: source {} zst {compressed} turns {} (tokens {tokens}) items {} failed {failed} json {bytes}B in {:?} notices {} kinds {kinds:?}",
+            "{id}: source {} zst {compressed} fork {fork:?} turns {} (tokens {tokens}) items {} failed {failed} json {bytes}B in {:?} notices {} kinds {kinds:?}",
             transcript.source,
             transcript.turns.len(),
             transcript.items.len(),

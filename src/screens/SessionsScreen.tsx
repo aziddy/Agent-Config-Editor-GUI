@@ -6,6 +6,7 @@ import {
   CornerDownRight,
   FolderOpen,
   GitBranch,
+  GitFork,
   LockKeyhole,
   Plug,
   RefreshCw,
@@ -32,7 +33,7 @@ import {
   resumeCommand,
   sessionStats,
 } from "@/lib/sessions";
-import type { SessionSummary, SessionTranscript } from "@/lib/types";
+import type { SessionFork, SessionSummary, SessionTranscript } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ChatView } from "@/screens/sessions/ChatView";
 import { CopyButton } from "@/screens/sessions/common";
@@ -284,9 +285,22 @@ function SessionRow({
         {session.threadSource === "automation" && (
           <span className="shrink-0 rounded bg-muted px-1">automation</span>
         )}
+        {isFork(session) && (
+          <span
+            className="flex shrink-0 items-center gap-0.5 rounded bg-muted px-1"
+            title="Forked from another session"
+          >
+            <GitFork className="h-2.5 w-2.5" /> fork
+          </span>
+        )}
       </div>
     </button>
   );
+}
+
+/** A fork the parent link does not already cover, as it does for subagents and side chats. */
+function isFork(session: SessionSummary): boolean {
+  return session.forkedFrom != null && session.forkedFrom !== session.parentThreadId;
 }
 
 function mcpSummary(group: McpGroup): string {
@@ -463,6 +477,22 @@ function SessionReader({
   );
 }
 
+function ForkLink({ fork, onOpen }: { fork: SessionFork; onOpen: (threadId: string) => void }) {
+  const title = fork.parentTitle ?? "another session";
+  return (
+    <button
+      type="button"
+      className="flex min-w-0 max-w-full items-center gap-1 rounded text-violet-700 hover:underline dark:text-violet-300"
+      title={`Open the session this one was forked from: ${title}`}
+      onClick={() => onOpen(fork.parentThreadId)}
+    >
+      <GitFork className="h-3 w-3 shrink-0" />
+      <span className="truncate">Forked from {title}</span>
+      {fork.parentTurns != null && <span className="shrink-0">· after turn {fork.parentTurns}</span>}
+    </button>
+  );
+}
+
 function ReaderHeader({
   transcript,
   onOpen,
@@ -492,6 +522,7 @@ function ReaderHeader({
             <ChevronLeft className="h-3 w-3" /> Parent session
           </button>
         )}
+        {transcript.fork && isFork(session) && <ForkLink fork={transcript.fork} onOpen={onOpen} />}
         {session.cwd && (
           <span className="font-mono" title={session.cwd}>
             {session.cwd}

@@ -5,6 +5,9 @@
 //! Codex compresses to `.jsonl.zst` once a session is old; both forms are read the same way.
 //! Per-turn token usage and the sandbox policy exist only in the rollout, so they are shown when
 //! it exists. Nothing here writes, and output bodies load one item at a time.
+//!
+//! A forked session names its parent only in the first record of its log. The transcript shows
+//! the fork's own turns, as Codex's index does, and links to the parent for the rest.
 
 use super::history_db::{columns, db_error, open_read_only, versioned_databases};
 use super::run_activity::{self, first, output, type_key};
@@ -12,8 +15,8 @@ use super::run_history::{self, reference, ItemRef, LogReader};
 use crate::error::{AppError, AppResult};
 use crate::fsutil::Homes;
 use crate::model::{
-    AutomationRunActivity, SessionItem, SessionItemKind, SessionMeta, SessionPage, SessionSummary,
-    SessionTranscript, SessionTurn,
+    AutomationRunActivity, SessionFork, SessionItem, SessionItemKind, SessionMeta, SessionPage,
+    SessionSummary, SessionTranscript, SessionTurn,
 };
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params_from_iter, Connection, OptionalExtension};
@@ -244,6 +247,7 @@ fn summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionSummary>
         agent_nickname: non_empty(text_column(row, 15)?),
         agent_role: non_empty(text_column(row, 16)?),
         parent_thread_id: non_empty(text_column(row, 17)?),
+        forked_from: None,
         thread_id: id,
     })
 }
@@ -360,20 +364,35 @@ pub fn list_sessions(
     };
     // Choose the page by id first so long prompts and the parent lookup are read for it alone.
     let sql = format!(
-        "WITH page AS (SELECT t.id AS id FROM threads t {filter} ORDER BY {updated} DESC, t.id DESC LIMIT {}) SELECT {} FROM page JOIN threads t ON t.id = page.id ORDER BY {updated} DESC, t.id DESC",
+        "WITH page AS (SELECT t.id AS id FROM threads t {filter} ORDER BY {updated} DESC, t.id DESC LIMIT {}) SELECT {}, {} FROM page JOIN threads t ON t.id = page.id ORDER BY {updated} DESC, t.id DESC",
         SESSION_PAGE_SIZE + 1,
         select_list(&db),
+        col(&db, "rollout_path"),
     );
-    let mut sessions = {
+    let mut rows = {
         let mut statement = db.conn.prepare(&sql).map_err(|e| db_error(e, &db.path))?;
         let rows = statement
-            .query_map(params_from_iter(params), summary_from_row)
+            .query_map(params_from_iter(params), |row| {
+                Ok((summary_from_row(row)?, non_empty(text_column(row, 18)?)))
+            })
             .map_err(|e| db_error(e, &db.path))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| db_error(e, &db.path))?
     };
-    let more = sessions.len() > SESSION_PAGE_SIZE;
-    sessions.truncate(SESSION_PAGE_SIZE);
+    let more = rows.len() > SESSION_PAGE_SIZE;
+    rows.truncate(SESSION_PAGE_SIZE);
+    let sessions: Vec<SessionSummary> = rows
+        .into_iter()
+        .map(|(mut summary, rollout)| {
+            summary.forked_from = fork_origin(&summary.thread_id, || {
+                rollout
+                    .as_deref()
+                    .and_then(|raw| run_history::recorded_rollout(homes, raw))
+            })
+            .map(|origin| origin.parent);
+            summary
+        })
+        .collect();
     let next_cursor = if more {
         sessions
             .last()
@@ -1284,6 +1303,21 @@ const RECORD_TYPES: [&str; 8] = [
     "inter_agent_communication_metadata",
 ];
 
+/// The record's ordinal from the start of a line, before its payload.
+fn ordinal(line: &[u8]) -> Option<i64> {
+    let head = &line[..line.len().min(256)];
+    let head = &head[..find(head, b"\"payload\":").unwrap_or(head.len())];
+    let start = find(head, b"\"ordinal\":")? + b"\"ordinal\":".len();
+    let digits = head[start..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    std::str::from_utf8(&head[start..start + digits])
+        .ok()?
+        .parse()
+        .ok()
+}
+
 /// Record and payload type from the start of a line, so large tool output is never parsed.
 fn head_types(line: &[u8]) -> Option<(&str, Option<&str>)> {
     let record = quoted_after(line, b"\"type\":\"")?;
@@ -1305,7 +1339,8 @@ fn timestamp(record: &Value) -> Option<i64> {
         .map(|t| t.timestamp_millis())
 }
 
-fn scan_rollout(path: &Path, want_items: bool) -> AppResult<RolloutScan> {
+/// `own_from` skips records a subagent fork copied from its parent; see [`ForkOrigin`].
+fn scan_rollout(path: &Path, want_items: bool, own_from: Option<i64>) -> AppResult<RolloutScan> {
     let mut reader = LogReader::open(path)?;
     let mut scan = RolloutScan::default();
     let mut line = Vec::new();
@@ -1327,7 +1362,15 @@ fn scan_rollout(path: &Path, want_items: bool) -> AppResult<RolloutScan> {
         }
         let at = offset;
         offset += length as u64;
-        let parse = match head_types(&line) {
+        let head = head_types(&line);
+        if let Some(from) = own_from {
+            if !matches!(head, Some(("session_meta", _)))
+                && ordinal(&line).is_some_and(|ordinal| ordinal < from)
+            {
+                continue;
+            }
+        }
+        let parse = match head {
             Some(("session_meta" | "turn_context" | "token_usage_record", _)) => true,
             Some(("event_msg", Some(kind))) => match kind {
                 "task_started" | "task_complete" | "turn_aborted" => true,
@@ -1548,7 +1591,7 @@ fn rollout_meta(path: &Path) -> AppResult<RolloutMeta> {
             }
         }
     }
-    let meta = scan_rollout(path, false)?.meta;
+    let meta = scan_rollout(path, false, None)?.meta;
     if let Ok(mut cache) = cache.lock() {
         if cache.len() >= 16 && !cache.contains_key(path) {
             if let Some(old) = cache.keys().next().cloned() {
@@ -1558,6 +1601,100 @@ fn rollout_meta(path: &Path) -> AppResult<RolloutMeta> {
         cache.insert(path.to_path_buf(), (stamp.0, stamp.1, meta.clone()));
     }
     Ok(meta)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Forks
+// ---------------------------------------------------------------------------------------------
+
+/// Where a fork branched from. Codex records it only in the first record of the fork's log, so
+/// a forked session has no parent in `state_*.sqlite`.
+#[derive(Clone)]
+struct ForkOrigin {
+    parent: String,
+    /// The first ordinal of the parent's log that the fork does not carry.
+    until: Option<i64>,
+    /// The first ordinal of a subagent's own records. Earlier records in its log were copied from
+    /// the parent, and Codex's index leaves them out.
+    own_from: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct FirstRecord {
+    #[serde(rename = "type")]
+    kind: Option<Value>,
+    payload: Option<ForkFields>,
+}
+
+/// Only these fields are kept; the rest of the record, such as long instructions, is skipped.
+#[derive(Deserialize)]
+struct ForkFields {
+    forked_from_id: Option<Value>,
+    forked_from_ordinal_exclusive: Option<Value>,
+    subagent_history_start_ordinal: Option<Value>,
+}
+
+/// By thread id: the first record of a log never changes, even when Codex compresses the file.
+static FORK_CACHE: OnceLock<Mutex<HashMap<String, Option<ForkOrigin>>>> = OnceLock::new();
+
+/// `log` is called only when the thread is not cached yet, as finding a log can take a lookup.
+fn fork_origin(thread: &str, log: impl FnOnce() -> Option<PathBuf>) -> Option<ForkOrigin> {
+    let cache = FORK_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(known) = cache
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(thread).cloned())
+    {
+        return known;
+    }
+    let path = log()?;
+    let mut reader = LogReader::open(&path).ok()?;
+    let mut line = Vec::new();
+    reader.read_line(&mut line).ok()?;
+    if line.last() != Some(&b'\n') {
+        // Not written in full yet: decide on a later read.
+        return None;
+    }
+    let origin = serde_json::from_slice::<FirstRecord>(&line)
+        .ok()
+        .filter(|record| record.kind.as_ref().and_then(Value::as_str) == Some("session_meta"))
+        .and_then(|record| record.payload)
+        .and_then(|fields| {
+            let parent = fields.forked_from_id?.as_str()?.to_string();
+            (parent != thread && valid_thread(&parent).is_ok()).then(|| ForkOrigin {
+                parent,
+                until: fields
+                    .forked_from_ordinal_exclusive
+                    .as_ref()
+                    .and_then(Value::as_i64),
+                own_from: fields
+                    .subagent_history_start_ordinal
+                    .as_ref()
+                    .and_then(Value::as_i64),
+            })
+        });
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(thread.to_string(), origin.clone());
+    }
+    origin
+}
+
+/// The parent's turns that started before the fork point, which the parent's transcript numbers
+/// the same way. Only an indexed parent has the ordinals to tell.
+fn parent_turns(homes: &Homes, parent: &str, until: i64) -> Option<usize> {
+    let (path, conn) = run_history::history_database(homes, parent, &mut Vec::new())?;
+    let names = columns(&conn, "thread_turns").unwrap_or_default();
+    let sql = if names.contains("turn_id") && names.contains("rollout_ordinal") {
+        "SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?1 AND rollout_ordinal < ?2"
+    } else {
+        "SELECT COUNT(*) FROM (SELECT MIN(rollout_ordinal) AS first FROM thread_items WHERE thread_id = ?1 GROUP BY turn_id) WHERE first < ?2"
+    };
+    conn.query_row(sql, rusqlite::params![parent, until], |row| {
+        row.get::<_, i64>(0)
+    })
+    .map_err(|e| db_error(e, &path))
+    .ok()
+    .and_then(|count| usize::try_from(count).ok())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1581,14 +1718,15 @@ pub fn session(homes: &Homes, thread: &str) -> AppResult<SessionTranscript> {
         }),
         _ => RolloutMeta::default(),
     };
-    let (source, entries, turns) = if let Some((path, conn)) = &history {
+    let origin = fork_origin(thread, || rollout.clone());
+    let (source, mut entries, turns) = if let Some((path, conn)) = &history {
         let (entries, turns, unreadable) = history_items(conn, path, thread)?;
         if unreadable > 0 {
             notices.push(format!("Skipped {unreadable} unreadable item(s)."));
         }
         ("history", entries, turns)
     } else if let Some(path) = &rollout {
-        let scan = scan_rollout(path, true)?;
+        let scan = scan_rollout(path, true, origin.as_ref().and_then(|o| o.own_from))?;
         if scan.malformed > 0 {
             notices.push(format!(
                 "Skipped {} unreadable log record(s).",
@@ -1601,6 +1739,11 @@ pub fn session(homes: &Homes, thread: &str) -> AppResult<SessionTranscript> {
         notices.push("No local transcript was found for this session.".to_string());
         ("unavailable", Vec::new(), Vec::new())
     };
+    // A fork's log starts with context it carried over, recorded before its first turn (an
+    // empty turn id). Codex's index leaves it out, and so does the log here.
+    if origin.is_some() && source == "log" {
+        entries.retain(|(turn, _)| !turn.is_empty());
+    }
     if meta.damaged {
         notices.push(
             if source == "log" {
@@ -1612,7 +1755,7 @@ pub fn session(homes: &Homes, thread: &str) -> AppResult<SessionTranscript> {
         );
     }
     let (items, turns) = assemble(entries, turns, &meta.usage);
-    let summary = row
+    let mut summary = row
         .as_ref()
         .map(|row| row.summary.clone())
         .unwrap_or_else(|| SessionSummary {
@@ -1636,7 +1779,17 @@ pub fn session(homes: &Homes, thread: &str) -> AppResult<SessionTranscript> {
             agent_nickname: None,
             agent_role: None,
             parent_thread_id: None,
+            forked_from: None,
         });
+    summary.forked_from = origin.as_ref().map(|origin| origin.parent.clone());
+    let fork = origin.map(|origin| SessionFork {
+        parent_title: thread_row(homes, &origin.parent, &mut Vec::new())
+            .map(|row| row.summary.title),
+        parent_turns: origin
+            .until
+            .and_then(|until| parent_turns(homes, &origin.parent, until)),
+        parent_thread_id: origin.parent,
+    });
     let rollout_path = rollout.as_ref().map(|path| path.display().to_string());
     let meta = SessionMeta {
         model: meta.model.or_else(|| summary.model.clone()),
@@ -1661,6 +1814,7 @@ pub fn session(homes: &Homes, thread: &str) -> AppResult<SessionTranscript> {
         items,
         source: source.to_string(),
         rollout_path,
+        fork,
         notices,
     })
 }

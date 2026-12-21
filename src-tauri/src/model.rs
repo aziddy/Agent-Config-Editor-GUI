@@ -625,7 +625,21 @@ pub struct SessionSummary {
     pub cli_version: Option<String>,
     pub agent_nickname: Option<String>,
     pub agent_role: Option<String>,
+    /// The spawning session of a subagent, or the session a side chat is attached to.
     pub parent_thread_id: Option<String>,
+    /// The session this one was forked from, as the first record of its log names it.
+    pub forked_from: Option<String>,
+}
+
+/// Where a forked session came from.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFork {
+    pub parent_thread_id: String,
+    pub parent_title: Option<String>,
+    /// How many of the parent's turns the fork carries, when Codex recorded where it branched
+    /// and the parent is indexed.
+    pub parent_turns: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -718,6 +732,7 @@ pub struct SessionTranscript {
     /// `history`, `log` or `unavailable`.
     pub source: String,
     pub rollout_path: Option<String>,
+    pub fork: Option<SessionFork>,
     pub notices: Vec<String>,
 }
 

@@ -368,7 +368,17 @@ export interface SessionSummary {
   cliVersion: string | null;
   agentNickname: string | null;
   agentRole: string | null;
+  /** The spawning session of a subagent, or the session a side chat is attached to. */
   parentThreadId: string | null;
+  /** The session this one was forked from. */
+  forkedFrom: string | null;
+}
+
+export interface SessionFork {
+  parentThreadId: string;
+  parentTitle: string | null;
+  /** How many of the parent's turns the fork carries, when known. */
+  parentTurns: number | null;
 }
 
 export interface SessionPage {
@@ -472,6 +482,7 @@ export interface SessionTranscript {
   items: SessionItem[];
   source: "history" | "log" | "unavailable";
   rolloutPath: string | null;
+  fork: SessionFork | null;
   notices: string[];
 }
 
