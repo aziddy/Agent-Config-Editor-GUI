@@ -259,6 +259,36 @@ export function stepTargets(map: LoadMap, step: LoadGroup, showDims: boolean): S
   return out;
 }
 
+export type Ring = "selected" | "related" | null;
+
+/** Ids of what a selected after-compaction step sends again, as the flow shows them. */
+export function stepRelated(map: LoadMap, selection: Selection | null, showDims: boolean): Set<string> {
+  if (selection?.band.role !== "compaction" || selection.source) return new Set();
+  return new Set(
+    stepTargets(map, selection.group, showDims).map((target) => selectionId(target) ?? target.group.id),
+  );
+}
+
+/**
+ * How one card shows the selection: a group card when `source` is null. A card's copies in the
+ * after-compaction section ask with the card they copy, so the selection shows everywhere it
+ * appears. `related` holds what a selected step sends again.
+ */
+export function cardRing(
+  selection: Selection | null,
+  group: LoadGroup,
+  source: LoadSource | null,
+  related: Set<string>,
+): Ring {
+  if (!selection) return null;
+  const id = source ? source.id : group.id;
+  if (selectionId(selection) === id) return "selected";
+  if (related.has(id)) return "related";
+  if (selection.group.id !== group.id) return null;
+  // Inside the selected card's group, the group card and its source cards go together.
+  return source ? (selection.source === null ? "related" : null) : "related";
+}
+
 /** Items that come from one source card, or from any card of a group. */
 export function itemsOf(map: LoadMap, selection: Selection): LoadItem[] {
   const ids = new Set(selection.source ? [selection.source.id] : selection.group.sources.map((s) => s.id));

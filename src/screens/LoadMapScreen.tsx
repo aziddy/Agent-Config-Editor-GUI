@@ -54,6 +54,8 @@ function TrustPill({ map }: { map: LoadMap }) {
 
 function MapBody({ map, stale }: { map: LoadMap; stale: boolean }) {
   const [picked, setPicked] = useState<string | null>(null);
+  // Goes up when a link outside the flow selects a card, so the flow shows where it is.
+  const [reveal, setReveal] = useState(0);
   const [filter, setFilter] = useState<InventoryFilter>({ scope: "all", showDims: true });
   const [category, setCategory] = useState<EntityKind | null>(null);
   const [itemId, setItemId] = useState<string | null>(null);
@@ -101,11 +103,14 @@ function MapBody({ map, stale }: { map: LoadMap; stale: boolean }) {
     }));
     inventory.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
   };
+  const go = (id: string) => {
+    setPicked(id);
+    setReveal((n) => n + 1);
+  };
   const showInFlow = (sourceId: string) => {
-    setPicked(sourceId);
-    // The card may be one that isn't sent; make sure it is on screen.
+    // The card may be one that isn't sent; make sure the flow shows it.
     setFilter((current) => ({ ...current, showDims: true }));
-    scroller.current?.scrollTo?.({ top: 0, behavior: "smooth" });
+    go(sourceId);
   };
 
   return (
@@ -146,7 +151,14 @@ function MapBody({ map, stale }: { map: LoadMap; stale: boolean }) {
               </CheckToggle>
             </div>
           </div>
-          <Flow map={map} showDims={filter.showDims} selection={selection} onSelect={setPicked} />
+          <Flow
+            map={map}
+            showDims={filter.showDims}
+            selection={selection}
+            onSelect={setPicked}
+            reveal={reveal}
+            scrollRoot={scroller}
+          />
           <div className="flex flex-col gap-1 text-xs text-foreground/80">
             <span>{map.summary}</span>
             {map.notes.map((note) => (
@@ -171,7 +183,7 @@ function MapBody({ map, stale }: { map: LoadMap; stale: boolean }) {
               map={map}
               selection={selection}
               showDims={filter.showDims}
-              onSelect={setPicked}
+              onSelect={go}
               onPickItem={pickItem}
               onCompare={(groupId, leftId) => setCompare({ groupId, leftId })}
               headerAction={headerAction}

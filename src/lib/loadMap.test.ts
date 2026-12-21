@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   cardAfterCompaction,
+  cardRing,
   clampDockWidth,
   compactionMark,
   compactionStep,
@@ -19,6 +20,7 @@ import {
   sourceBadge,
   sourceKindLabel,
   statusLabel,
+  stepRelated,
   stepTargets,
 } from "./loadMap";
 import { harborMap } from "./loadMap.fixture";
@@ -68,6 +70,38 @@ it("says what comes back after compaction, card by card", () => {
   expect(cardAfterCompaction(runs, runHooks, card)?.label).toBe("Doesn’t run");
   step.resends = [card.id];
   expect(compactionMark(runs, runHooks, card)).toBe("Runs when the agent compacts");
+});
+
+it("shows a selection everywhere it appears: the card, its copies in a step, and what a step sends again", () => {
+  const map = harborMap();
+  const di = map.bands[0]?.groups[0];
+  const skills = map.bands[0]?.groups[1];
+  const context = map.bands[2]?.groups[0];
+  const sent = di?.sources[0];
+  if (!di || !skills || !context || !sent) throw new Error("fixture changed");
+  const ring = (id: string, group: typeof di, source: typeof sent | null) => {
+    const selection = resolveSelection(map, id, true);
+    return cardRing(selection, group, source, stepRelated(map, selection, true));
+  };
+
+  // A group: the group card is selected (its copies in a step ask the same way), its cards related.
+  expect(stepRelated(map, resolveSelection(map, "di", true), true).size).toBe(0);
+  expect(ring("di", di, null)).toBe("selected");
+  expect(ring("di", di, sent)).toBe("related");
+  expect(ring("di", skills, null)).toBeNull();
+  // A card: its group is related.
+  expect(ring("di.layer.0", di, sent)).toBe("selected");
+  expect(ring("di.layer.0", di, null)).toBe("related");
+  // A step: what it sends again is related, wherever it shows; other cards aren't.
+  expect([...stepRelated(map, resolveSelection(map, "compact.context", true), true)]).toEqual([
+    "di",
+    "skills",
+    "docs",
+  ]);
+  expect(ring("compact.context", context, null)).toBe("selected");
+  expect(ring("compact.context", skills, null)).toBe("related");
+  expect(ring("compact.context", di, sent)).toBeNull();
+  expect(cardRing(null, di, null, new Set())).toBeNull();
 });
 
 it("points a step at the groups and cards it sends again, falling back to a hidden card's group", () => {

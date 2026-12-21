@@ -28,6 +28,42 @@ vi.mock("@/lib/rpc", () => ({ rpc: invoke }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openDialog }));
 
 const PROJECT_CONFIG = "/work/harbor/.codex/config.toml";
+
+/** A card of the flow by its `data-flow-key`. */
+function card(key: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>(`[data-flow-key="${key}"]`);
+  if (!found) throw new Error(`no card ${key}`);
+  return found;
+}
+
+/** Undone after each test: fake layout and scrolling, which jsdom doesn't have. */
+const undo: (() => void)[] = [];
+
+/**
+ * Lay out the flow: cards named by their `data-flow-key` get `[top, height]`, the scroll area
+ * shows 0 to 600, and every other element has no size.
+ */
+function layout(cards: Record<string, [number, number]>) {
+  const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const card = this.dataset.flowKey ? cards[this.dataset.flowKey] : undefined;
+    if (card) return new DOMRect(0, card[0], 300, card[1]);
+    if (this.classList.contains("overflow-auto")) return new DOMRect(0, 0, 900, 600);
+    return new DOMRect();
+  });
+  undo.push(() => spy.mockRestore());
+}
+
+/** Record scrollIntoView calls; `this` of each call is the element scrolled to. */
+function scrolls() {
+  const scrolled = vi.fn();
+  HTMLElement.prototype.scrollIntoView = scrolled;
+  undo.push(() => {
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+  });
+  return scrolled;
+}
 const USER_CONFIG = "/home/me/.codex/config.toml";
 
 beforeEach(() => {
@@ -56,6 +92,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const step of undo.splice(0)) step();
   cleanup();
   useUiStore.setState(useUiStore.getInitialState(), true);
   usePlanStore.setState(usePlanStore.getInitialState(), true);
@@ -187,6 +224,53 @@ it("shows what comes back after compaction and links each step to what it sends 
   await click(skills[1] as HTMLElement);
   expect(why().getByText("Names and descriptions of the skills.")).toBeTruthy();
   expect(skills[0]?.getAttribute("aria-pressed")).toBe("true");
+});
+
+it("highlights a card everywhere it appears and points to the copy that's off screen", async () => {
+  // The skills group sits above the screen; its copy in step 1 is on it.
+  layout({ "main:skills": [-300, 60], "step:compact.context:skills": [400, 32] });
+  const scrolled = scrolls();
+  view();
+  const copies = () => [card("main:skills"), card("step:compact.context:skills")];
+  await click(copies()[1] as HTMLElement);
+  expect(copies().map((copy) => copy.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+
+  // A pill on the top edge leads to the group, and remembers where you came from.
+  await click(flow().getByRole("button", { name: /2 · Skills list \(2\) is selected above/ }));
+  expect(scrolled).toHaveBeenCalledTimes(1);
+  expect(scrolled.mock.contexts[0]).toBe(copies()[0]);
+  layout({ "main:skills": [200, 60], "step:compact.context:skills": [900, 32] });
+  await act(async () => {
+    fireEvent.scroll(
+      screen.getByRole("region", { name: "Prompt flow" }).closest(".overflow-auto") as Element,
+    );
+  });
+  await waitFor(() => expect(flow().getByRole("button", { name: /Back to step 1/ })).toBeTruthy());
+  expect(flow().queryByRole("button", { name: /is selected above/ })).toBeNull();
+
+  // Selecting something else forgets the way back.
+  await click(copies()[0] as HTMLElement);
+  await click(flow().getByRole("button", { name: /Starting context, rebuilt/ }));
+  expect(flow().queryByRole("button", { name: /Back to/ })).toBeNull();
+});
+
+it("brings a link's card on screen only when no copy of it is on screen", async () => {
+  // The step is on screen; the AGENTS.md group and its copy in the step are not.
+  layout({
+    "main:compact.context": [300, 60],
+    "main:docs": [-500, 60],
+    "step:compact.context:docs": [900, 32],
+  });
+  const scrolled = scrolls();
+  view();
+  await click(why().getByRole("button", { name: /After compaction · step 1/ }));
+  expect(why().getByText("Starting context, rebuilt")).toBeTruthy();
+  expect(scrolled).not.toHaveBeenCalled();
+
+  await click(why().getByRole("button", { name: /AGENTS\.md instructions/ }));
+  expect(scrolled).toHaveBeenCalledTimes(1);
+  // The group itself, not its copy in the step.
+  expect(scrolled.mock.contexts[0]).toBe(card("main:docs"));
 });
 
 it("hides what isn't sent and moves the selection off a hidden card", async () => {
