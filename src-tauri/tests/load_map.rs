@@ -6,8 +6,8 @@
 use agent_config_editor_lib::fsutil::Homes;
 use agent_config_editor_lib::loadmap::compute;
 use agent_config_editor_lib::model::{
-    Agent, AppSettings, EntityKind, LoadDetail, LoadItem, LoadMap, LoadScope, LoadSource,
-    LoadSourceKind, LoadStatus,
+    Agent, AppSettings, EntityKind, LoadAfterRule, LoadDetail, LoadGroup, LoadItem, LoadMap,
+    LoadRole, LoadScope, LoadSource, LoadSourceKind, LoadStatus,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -107,6 +107,44 @@ fn doc<'a>(map: &'a LoadMap, path: &Path) -> &'a LoadItem {
             item.kind == EntityKind::Memory && item.path.as_deref() == Some(wanted.as_ref())
         })
         .unwrap_or_else(|| panic!("no instruction row for {wanted}"))
+}
+
+fn group<'a>(map: &'a LoadMap, id: &str) -> &'a LoadGroup {
+    map.bands
+        .iter()
+        .flat_map(|band| &band.groups)
+        .find(|group| group.id == id)
+        .unwrap_or_else(|| panic!("no group {id}"))
+}
+
+fn after(map: &LoadMap, id: &str) -> Option<LoadAfterRule> {
+    group(map, id).after_compaction.as_ref().map(|a| a.rule)
+}
+
+/// Ids of the after-compaction steps, in order, after checking the section sits between the
+/// prompt and what runs around the session.
+fn compaction_steps(map: &LoadMap) -> Vec<&str> {
+    let roles: Vec<LoadRole> = map.bands.iter().map(|band| band.role).collect();
+    assert_eq!(
+        &roles[roles.len() - 2..],
+        &[LoadRole::Compaction, LoadRole::Session]
+    );
+    map.bands[roles.len() - 2]
+        .groups
+        .iter()
+        .map(|group| group.id.as_str())
+        .collect()
+}
+
+fn setting<'a>(source: &'a LoadSource, key: &str) -> &'a str {
+    let Some(LoadDetail::Keys { keys, .. }) = source.detail.first() else {
+        panic!("{} has no keys", source.id);
+    };
+    keys.iter()
+        .find(|k| k.key == key)
+        .unwrap_or_else(|| panic!("no key {key}"))
+        .value
+        .as_str()
 }
 
 fn has_warning(map: &LoadMap, needle: &str) -> bool {
@@ -334,6 +372,78 @@ fn codex_without_a_git_folder_uses_the_start_folder_as_root() {
     );
 }
 
+#[test]
+fn codex_shows_what_it_sends_again_after_compaction() {
+    let w = codex_world(true);
+    w.home(
+        ".codex/hooks.json",
+        r#"{"hooks": {
+            "PreCompact": [{"hooks": [{"type": "command", "command": "save-notes"}]}],
+            "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "greet"}]}]
+        }}"#,
+    );
+    w.repo(
+        ".codex/config.toml",
+        "developer_instructions = \"repo rules\"\ncompact_prompt = \"Keep the decisions.\"\nmodel_auto_compact_token_limit = 150000\n",
+    );
+    let map = w.map(Agent::Codex, &w.repo);
+
+    assert_eq!(
+        compaction_steps(&map),
+        [
+            "compact.tools",
+            "compact.messages",
+            "compact.context",
+            "compact.summary",
+            "compact.hooks"
+        ]
+    );
+    // Codex rebuilds the starting context; its own text goes with every request anyway.
+    assert_eq!(group(&map, "compact.tools").resends, ["roles", "base"]);
+    assert_eq!(
+        group(&map, "compact.context").resends,
+        ["di", "skills", "perm", "docs", "env"]
+    );
+    assert_eq!(after(&map, "base"), Some(LoadAfterRule::Kept));
+    assert_eq!(after(&map, "docs"), Some(LoadAfterRule::Resent));
+    assert_eq!(after(&map, "env"), Some(LoadAfterRule::Resent));
+    // Only the session decides the kept messages and the summary.
+    assert!(group(&map, "compact.messages").from_session);
+    assert!(group(&map, "compact.summary").from_session);
+    assert!(!group(&map, "compact.context").from_session);
+
+    // The project config's compaction keys win and show on the summary step.
+    let settings = source(&map, "compact.settings");
+    assert_eq!(settings.scope, LoadScope::Repo);
+    assert_eq!(
+        setting(settings, "compact_prompt"),
+        "your prompt · 19 characters"
+    );
+    assert_eq!(
+        setting(settings, "model_auto_compact_token_limit"),
+        "150,000 tokens"
+    );
+    assert!(group(&map, "compact.summary")
+        .sub
+        .contains("your compaction prompt"));
+
+    // PreCompact runs; a SessionStart hook only for new sessions doesn't.
+    let hooks = group(&map, "compact.hooks");
+    assert_eq!(hooks.sub, "PreCompact");
+    assert_eq!(hooks.resends, ["hooks.user"]);
+    assert_eq!(after(&map, "hooks"), Some(LoadAfterRule::Runs));
+
+    // Without hooks or settings: Codex's built-in prompt and nothing runs.
+    let plain = codex_world(true);
+    let map = plain.map(Agent::Codex, &plain.repo);
+    assert_eq!(source(&map, "compact.settings").scope, LoadScope::BuiltIn);
+    assert!(group(&map, "compact.summary").sub.contains("built-in"));
+    let hooks = group(&map, "compact.hooks");
+    assert_eq!(hooks.sub, "None set up");
+    assert!(hooks.resends.is_empty());
+    assert_eq!(after(&map, "hooks"), None);
+}
+
 // ---------------------------------------------------------------------------
 // Claude Code
 // ---------------------------------------------------------------------------
@@ -498,6 +608,90 @@ fn claude_lists_skills_subagents_and_project_servers() {
     assert!(map.notes.iter().any(|note| note.contains(".mcp.json")));
     let at_root = w.map(Agent::Claude, &w.repo);
     assert!(!at_root.notes.iter().any(|note| note.contains(".mcp.json")));
+}
+
+#[test]
+fn claude_shows_what_it_sends_again_after_compaction() {
+    let w = claude_world();
+    w.home(
+        ".claude/settings.json",
+        r#"{"autoCompactWindow": 400000, "hooks": {
+            "SessionStart": [{"matcher": "startup|compact", "hooks": [{"type": "command", "command": "load-context"}]}],
+            "PostCompact": [{"matcher": "auto", "hooks": [{"type": "command", "command": "log-it"}]}]
+        }}"#,
+    );
+    w.repo(
+        ".claude/rules/db.md",
+        "---\npaths:\n  - \"db/**\"\n---\n\n# Db rules\n",
+    );
+    let start = w.repo.join("pkg");
+    let map = w.map(Agent::Claude, &start);
+
+    assert_eq!(
+        compaction_steps(&map),
+        [
+            "compact.system",
+            "compact.files",
+            "compact.instructions",
+            "compact.env",
+            "compact.summary",
+            "compact.plan",
+            "compact.skills",
+            "compact.lists",
+            "compact.hooks",
+            "compact.later"
+        ]
+    );
+    assert_eq!(
+        group(&map, "compact.instructions").resends,
+        ["global", "project", "rules", "memory"]
+    );
+    assert_eq!(
+        group(&map, "compact.lists").resends,
+        ["skills", "agents", "mcp"]
+    );
+    assert_eq!(after(&map, "system"), Some(LoadAfterRule::Kept));
+    assert_eq!(after(&map, "project"), Some(LoadAfterRule::Resent));
+    assert_eq!(after(&map, "rules"), Some(LoadAfterRule::Resent));
+
+    // Both rules with paths: and the CLAUDE.md below the start folder wait until they're needed.
+    let later = group(&map, "compact.later");
+    assert!(later.sub.starts_with("3 files"), "{}", later.sub);
+    assert_eq!(later.resends.len(), 3, "{:?}", later.resends);
+    assert!(later.resends.iter().any(|id| id == "project.ondemand"));
+    assert_eq!(
+        later.after_compaction.as_ref().map(|a| a.rule),
+        Some(LoadAfterRule::OnDemand)
+    );
+
+    // Hooks that run on compaction, in firing order, from the one settings file with hooks.
+    let hooks = group(&map, "compact.hooks");
+    assert_eq!(hooks.sub, "PostCompact · SessionStart");
+    assert_eq!(hooks.resends, ["hooks.0"]);
+    assert_eq!(after(&map, "hooks"), Some(LoadAfterRule::Runs));
+
+    let settings = source(&map, "compact.settings");
+    assert_eq!(settings.scope, LoadScope::Global);
+    assert_eq!(setting(settings, "autoCompactWindow"), "400000");
+    assert_eq!(setting(settings, "env.DISABLE_COMPACT"), "not set");
+
+    // A SessionStart hook only for new sessions doesn't run, and DISABLE_COMPACT shows.
+    w.home(
+        ".claude/settings.json",
+        r#"{"env": {"DISABLE_COMPACT": "1"}, "hooks": {
+            "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": "greet"}]}]
+        }}"#,
+    );
+    let map = w.map(Agent::Claude, &start);
+    assert_eq!(group(&map, "compact.hooks").sub, "None set up");
+    assert_eq!(after(&map, "hooks"), None);
+    assert!(group(&map, "compact.summary")
+        .sub
+        .contains("DISABLE_COMPACT"));
+    assert_eq!(
+        setting(source(&map, "compact.settings"), "env.DISABLE_COMPACT"),
+        "1"
+    );
 }
 
 #[test]

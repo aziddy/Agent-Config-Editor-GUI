@@ -18,9 +18,9 @@ use crate::error::{AppError, AppResult};
 use crate::fsutil::{self, Homes};
 use crate::memories;
 use crate::model::{
-    Agent, AppSettings, EntityKind, LoadBand, LoadCombine, LoadCombineNote, LoadDetail, LoadGroup,
-    LoadHeading, LoadItem, LoadKey, LoadMap, LoadScope, LoadSource, LoadSourceKind, LoadStartDir,
-    LoadStatus, LoadWarning, Skill,
+    Agent, AppSettings, EntityKind, HookEvent, LoadAfter, LoadAfterRule, LoadBand, LoadCombine,
+    LoadCombineNote, LoadDetail, LoadGroup, LoadHeading, LoadItem, LoadKey, LoadMap, LoadScope,
+    LoadSource, LoadSourceKind, LoadStartDir, LoadStatus, LoadWarning, Skill,
 };
 use serde_json::{Map, Value};
 use std::collections::{HashSet, VecDeque};
@@ -212,7 +212,111 @@ pub(crate) fn group(
         extra: None,
         budget: None,
         sources,
+        after_compaction: None,
+        resends: Vec::new(),
+        from_session: false,
     }
+}
+
+impl LoadGroup {
+    /// What happens to the group when the agent compacts.
+    pub(crate) fn after(mut self, rule: LoadAfterRule, text: impl Into<String>) -> Self {
+        self.after_compaction = Some(LoadAfter {
+            rule,
+            text: text.into(),
+        });
+        self
+    }
+
+    /// An after-compaction step that sends these groups or cards again. Ids the map doesn't
+    /// have are left out, so a step can name an optional group.
+    pub(crate) fn resending<S: AsRef<str>>(mut self, ids: &[S], bands: &[LoadBand]) -> Self {
+        self.resends = ids
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|id| {
+                bands
+                    .iter()
+                    .flat_map(|b| &b.groups)
+                    .any(|g| g.id == *id || g.sources.iter().any(|s| s.id == *id))
+            })
+            .map(str::to_string)
+            .collect();
+        self
+    }
+
+    /// An after-compaction step whose content the session decides.
+    pub(crate) fn session_only(mut self) -> Self {
+        self.from_session = true;
+        self
+    }
+}
+
+/// Hooks configured for this start that run when the agent compacts.
+#[derive(Debug, Default)]
+pub(crate) struct CompactionHooks {
+    /// Events in firing order.
+    pub events: Vec<&'static str>,
+    /// Ids of the hook cards that hold them.
+    pub sources: Vec<String>,
+}
+
+/// SessionStart fires again after compaction only when its matcher allows `compact`. `hooks`
+/// holds the parsed hooks the map knows matchers for; a SessionStart row without a parsed hook
+/// behind it counts, because its matcher can't be checked.
+pub(crate) fn compaction_hooks(items: &[LoadItem], hooks: &[HookEvent]) -> CompactionHooks {
+    let runs = |item: &LoadItem, event: &str| {
+        item.kind == EntityKind::Hook
+            && item.name == event
+            && matches!(item.status, LoadStatus::On | LoadStatus::Active)
+            && (event != "SessionStart"
+                || item
+                    .entity_id
+                    .as_ref()
+                    .and_then(|id| hooks.iter().find(|h| h.id == *id))
+                    .is_none_or(|h| {
+                        h.entries
+                            .iter()
+                            .any(|e| matcher_allows(e.matcher.as_deref(), "compact"))
+                    }))
+    };
+    let mut out = CompactionHooks::default();
+    for event in ["PreCompact", "PostCompact", "SessionStart"] {
+        for item in items.iter().filter(|item| runs(item, event)) {
+            if !out.events.contains(&event) {
+                out.events.push(event);
+            }
+            if let Some(source) = &item.source_id {
+                if !out.sources.contains(source) {
+                    out.sources.push(source.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a hook matcher such as `startup|compact` lets `value` through. No matcher, an empty
+/// one and `*` match everything; anything else is read as names joined by `|`.
+pub(crate) fn matcher_allows(matcher: Option<&str>, value: &str) -> bool {
+    match matcher.map(str::trim) {
+        None | Some("" | "*" | ".*") => true,
+        Some(names) => names.split('|').any(|name| name.trim() == value),
+    }
+}
+
+/// The text of a hooks group after compaction, or `None` when no hook runs then.
+pub(crate) fn compaction_hooks_after(agent: &str, events: &[&str]) -> Option<LoadAfter> {
+    if events.is_empty() {
+        return None;
+    }
+    Some(LoadAfter {
+        rule: LoadAfterRule::Runs,
+        text: format!(
+            "{agent} runs {} when it compacts. PreCompact hooks run before and can stop it, PostCompact hooks run after, and SessionStart hooks whose matcher allows compact run before the next request.",
+            name_list(&events.iter().map(|e| e.to_string()).collect::<Vec<_>>(), 3)
+        ),
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -728,6 +832,22 @@ fn start_dirs(agent: Agent, draft: &Draft, start: &Path) -> (Vec<LoadStartDir>, 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn hook_matchers_let_compact_through_only_when_they_name_it() {
+        for matcher in [
+            None,
+            Some(""),
+            Some("*"),
+            Some("compact"),
+            Some("startup|compact"),
+        ] {
+            assert!(matcher_allows(matcher, "compact"), "{matcher:?}");
+        }
+        for matcher in [Some("startup"), Some("resume|clear"), Some("compacted")] {
+            assert!(!matcher_allows(matcher, "compact"), "{matcher:?}");
+        }
+    }
 
     #[test]
     fn numbers_and_lists_read_naturally() {

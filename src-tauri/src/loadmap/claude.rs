@@ -25,8 +25,8 @@
 
 use super::codex::url_host;
 use super::{
-    chain, count, group, index_project, item, keys_detail, name_list, num, outline, read,
-    same_path, source, Draft, Labels,
+    chain, compaction_hooks, compaction_hooks_after, count, group, index_project, item,
+    keys_detail, name_list, num, outline, read, same_path, source, CompactionHooks, Draft, Labels,
 };
 use crate::claude::settings::{self, SettingsFile, SettingsSet};
 use crate::claude::state_json::{self, ProjectState};
@@ -35,8 +35,8 @@ use crate::fsutil::{self, Homes};
 use crate::markdown::frontmatter;
 use crate::memories;
 use crate::model::{
-    AppSettings, EntityKind, LoadBand, LoadCombine, LoadGroup, LoadRole, LoadScope, LoadSource,
-    LoadSourceKind, LoadStatus, Scope, Skill,
+    AppSettings, EntityKind, LoadAfterRule, LoadBand, LoadCombine, LoadDetail, LoadGroup, LoadKey,
+    LoadRole, LoadScope, LoadSource, LoadSourceKind, LoadStatus, Scope, Skill,
 };
 use crate::scan::{ScanCtx, ScanOut};
 use serde_json::Value;
@@ -176,15 +176,42 @@ pub(crate) fn build(
             LoadSourceKind::Sent,
             "Part of Claude Code itself, the same in every project for this version.",
         )],
+    )
+    .after(
+        LoadAfterRule::Kept,
+        "The system prompt and built-in tools go with every request, so compaction doesn’t remove them.",
     );
-    let servers = mcp_group(&cx, &state, &out, &mut d);
-    let subagents = subagents_group(&cx, &mut out, &mut d);
-    let skill_list = skills_group(&cx, &mut out, bundled, &mut d);
+    let servers = mcp_group(&cx, &state, &out, &mut d).after(
+        LoadAfterRule::Kept,
+        "MCP tools go with every request, and Claude Code sends the servers’ instructions again after compaction.",
+    );
+    let subagents = subagents_group(&cx, &mut out, &mut d).after(
+        LoadAfterRule::Resent,
+        "Claude Code sends the subagent list again after compaction.",
+    );
+    let skill_list = skills_group(&cx, &mut out, bundled, &mut d).after(
+        LoadAfterRule::Resent,
+        "Claude Code rebuilds the skills list from your current skills after compaction (2.1.304 or later). Skills used in the session come back too, cut to their first 5,000 tokens.",
+    );
     let mut seen = HashSet::new();
-    let global = global_instructions_group(&cx, &mut seen, &mut d);
-    let project_docs = project_instructions_group(&cx, &mut seen, &mut d);
-    let rules = rules_group(&cx, &mut d);
-    let memory = auto_memory_group(&cx, &mut d);
+    let global = global_instructions_group(&cx, &mut seen, &mut d).after(
+        LoadAfterRule::Resent,
+        "Read again from disk after compaction. Rules with paths: come back only when Claude works on matching files.",
+    );
+    let project_docs = project_instructions_group(&cx, &mut seen, &mut d).after(
+        LoadAfterRule::Resent,
+        "Read again from disk after compaction. CLAUDE.md files in subfolders come back only when Claude works in that folder again.",
+    );
+    let rules = rules_group(&cx, &mut d).map(|rules| {
+        rules.after(
+            LoadAfterRule::Resent,
+            "Rules without paths: are read again from disk after compaction. Rules with paths: come back only when Claude works on matching files.",
+        )
+    });
+    let memory = auto_memory_group(&cx, &mut d).after(
+        LoadAfterRule::Resent,
+        "Read again from disk after compaction: the first 200 lines or 25 KB of MEMORY.md.",
+    );
     let environment = group(
         "env",
         "Environment and git status",
@@ -198,9 +225,15 @@ pub(crate) fn build(
             LoadSourceKind::Sent,
             "Claude Code writes this from the session itself. Nothing in your files changes it.",
         )],
+    )
+    .after(
+        LoadAfterRule::Resent,
+        "Written again after compaction, with the current git status and date.",
     );
     let settings_layers = settings_group(&cx, &out, &plugin_ids, &mut d);
-    let hook_group = hooks_group(&cx, &out, &mut d);
+    let mut hook_group = hooks_group(&cx, &out, &mut d);
+    let compact_hooks = compaction_hooks(&d.items, &out.hooks);
+    hook_group.after_compaction = compaction_hooks_after("Claude Code", &compact_hooks.events);
 
     summarize(&cx, &mut d);
     d.bands.push(LoadBand {
@@ -222,9 +255,16 @@ pub(crate) fn build(
         role: LoadRole::Session,
         groups: vec![settings_layers, hook_group],
     });
+    // After the prompt, before what runs around the session.
+    let after = compaction_band(&cx, &d.bands, &d.items, &compact_hooks);
+    d.bands.insert(d.bands.len() - 1, after);
     d.notes.insert(
         0,
         "Worked out from the files on disk with the rules in the Claude Code docs. Claude Code doesn’t print its whole prompt, so the size of its built-in text isn’t shown.".to_string(),
+    );
+    d.notes.insert(
+        1,
+        "After compaction follows “What survives compaction” in the Claude Code docs and recorded sessions of Claude Code 2.1. What the summary says depends on the conversation, so the map can’t show it in advance.".to_string(),
     );
     if d.index.truncated {
         d.notes.push(format!(
@@ -2023,6 +2063,227 @@ fn hooks_group(cx: &Cx<'_>, out: &ScanOut, d: &mut Draft) -> LoadGroup {
         "Commands Claude Code runs around the session, for example before a tool call. They never enter the prompt.",
         sources,
     )
+}
+
+// ---------------------------------------------------------------------------
+// After compaction
+// ---------------------------------------------------------------------------
+
+/// Environment variables in a settings file's `env` block that change compaction.
+const COMPACTION_ENV: [&str; 2] = ["CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_COMPACT"];
+
+/// What Claude Code sends after it compacts, in the order its sessions record it, from the
+/// "What survives compaction" table in the Claude Code docs.
+fn compaction_band(
+    cx: &Cx<'_>,
+    bands: &[LoadBand],
+    items: &[crate::model::LoadItem],
+    hooks: &CompactionHooks,
+) -> LoadBand {
+    let off = env_setting(cx, "DISABLE_COMPACT")
+        .is_some_and(|(value, _)| !matches!(value.as_str(), "" | "0" | "false"));
+    // Instruction files that load on demand: subfolder CLAUDE.md files and rules with paths:.
+    let instruction_cards: Vec<&str> = bands
+        .iter()
+        .flat_map(|band| &band.groups)
+        .filter(|group| matches!(group.id.as_str(), "global" | "project" | "rules"))
+        .flat_map(|group| &group.sources)
+        .map(|source| source.id.as_str())
+        .collect();
+    let mut later: Vec<&str> = Vec::new();
+    let mut later_files = 0usize;
+    for item in items
+        .iter()
+        .filter(|item| item.status == LoadStatus::OnDemand)
+    {
+        let Some(card) = item.source_id.as_deref() else {
+            continue;
+        };
+        if let Some(card) = instruction_cards.iter().find(|id| **id == card) {
+            later_files += 1;
+            if !later.contains(card) {
+                later.push(card);
+            }
+        }
+    }
+    let mut groups = vec![
+        group(
+            "compact.system",
+            "System prompt and tools",
+            "unchanged · sent with every request",
+            "Claude Code’s system prompt and tools go with every request, so compaction doesn’t change them.",
+            Vec::new(),
+        )
+        .resending(&["system"], bands),
+        group(
+            "compact.files",
+            "Files Claude was working on",
+            "from the session · paths of up to 5 recently changed files",
+            "Claude Code lists the paths of up to five of the most recently changed files so Claude can read them again (2.1.345 or later). Earlier versions also sent some of their contents.",
+            Vec::new(),
+        )
+        .session_only(),
+        group(
+            "compact.instructions",
+            "Instructions, read again",
+            "from disk · CLAUDE.md files, rules and auto memory",
+            "Claude Code reads your CLAUDE.md files, rules without paths: and MEMORY.md again from disk and sends them after compaction, so edits made since the session started show up.",
+            Vec::new(),
+        )
+        .resending(&["global", "project", "rules", "memory"], bands),
+        group(
+            "compact.env",
+            "Git status and date",
+            "written again",
+            "Claude Code writes the git status and date again for the compacted session.",
+            Vec::new(),
+        )
+        .resending(&["env"], bands),
+        group(
+            "compact.summary",
+            "Summary of the conversation",
+            if off {
+                "turned off by DISABLE_COMPACT"
+            } else {
+                "from the session · written by the model"
+            },
+            "The model summarizes the conversation. Text after /compact tells it what to focus on, and so can the output of PreCompact hooks. Claude Code compacts when the conversation reaches the auto-compact window, or when you run /compact.",
+            vec![compaction_settings(cx)],
+        )
+        .session_only(),
+        group(
+            "compact.plan",
+            "Plan",
+            "from the session · if Claude wrote one in plan mode",
+            "The plan Claude wrote in plan mode is read again from disk.",
+            Vec::new(),
+        )
+        .session_only(),
+        group(
+            "compact.skills",
+            "Skills used in the session",
+            "from the session · up to 5,000 tokens each, 25,000 in all",
+            "Claude Code attaches the latest use of each skill again after the summary, keeping the first 5,000 tokens of each and 25,000 tokens in all, starting from the most recent. Older skills can drop out, so put key instructions near the top of SKILL.md.",
+            Vec::new(),
+        )
+        .session_only(),
+        group(
+            "compact.lists",
+            "Skills, subagents and MCP servers",
+            "rebuilt from your current setup",
+            "Claude Code sends the skills list, the subagent list and MCP server instructions again, built from your current setup.",
+            Vec::new(),
+        )
+        .resending(&["skills", "agents", "mcp"], bands),
+    ];
+    let mut hook_step = group(
+        "compact.hooks",
+        "Hooks on compaction",
+        if hooks.events.is_empty() {
+            "None set up".to_string()
+        } else {
+            hooks.events.join(" · ")
+        },
+        if hooks.events.is_empty() {
+            "A SessionStart hook with the compact matcher can add context after every compaction; PreCompact and PostCompact hooks run around it. None are set up for this start."
+        } else {
+            "SessionStart hooks whose matcher is compact (or that have no matcher) run after compaction, and their output is added. PreCompact hooks run before and can stop it; PostCompact hooks run after. This map doesn’t check matchers, so look at the hooks themselves."
+        },
+        Vec::new(),
+    );
+    hook_step = hook_step.resending(&hooks.sources, bands);
+    groups.push(hook_step);
+    if later_files > 0 {
+        groups.push(
+            group(
+                "compact.later",
+                "Back only when needed",
+                format!("{} · subfolder CLAUDE.md and rules with paths:", count(later_files, "file")),
+                "These aren’t sent again up front. They come back when Claude reads or edits files they cover. To keep a rule after compaction, drop its paths: or move it into the project’s CLAUDE.md.",
+                Vec::new(),
+            )
+            .resending(&later, bands)
+            .after(LoadAfterRule::OnDemand, "Comes back only when Claude works on matching files."),
+        );
+    }
+    LoadBand {
+        label: "After compaction · what the model gets again".to_string(),
+        role: LoadRole::Compaction,
+        groups,
+    }
+}
+
+/// A variable from the first settings file whose `env` block sets it, with that file.
+fn env_setting<'a>(cx: &'a Cx<'_>, name: &str) -> Option<(String, &'a SettingsFile)> {
+    cx.settings.files.iter().find_map(|file| {
+        let value = file.value.get("env")?.get(name)?;
+        let text = match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        Some((text, file))
+    })
+}
+
+/// Where the compaction settings come from, with their effective values.
+fn compaction_settings(cx: &Cx<'_>) -> LoadSource {
+    let window = cx.settings.files.iter().find_map(|file| {
+        file.value
+            .get("autoCompactWindow")
+            .map(|value| (value.clone(), file))
+    });
+    let envs: Vec<(&str, Option<(String, &SettingsFile)>)> = COMPACTION_ENV
+        .iter()
+        .map(|name| (*name, env_setting(cx, name)))
+        .collect();
+    let mut keys = vec![LoadKey {
+        key: "autoCompactWindow".to_string(),
+        value: match &window {
+            Some((Value::String(text), _)) => text.clone(),
+            Some((other, _)) => other.to_string(),
+            None => "auto (default)".to_string(),
+        },
+    }];
+    for (name, found) in &envs {
+        keys.push(LoadKey {
+            key: format!("env.{name}"),
+            value: found
+                .as_ref()
+                .map_or_else(|| "not set".to_string(), |(value, _)| value.clone()),
+        });
+    }
+    let file = window.as_ref().map(|(_, file)| *file).or_else(|| {
+        envs.iter()
+            .find_map(|(_, found)| found.as_ref().map(|(_, file)| *file))
+    });
+    let detail = LoadDetail::Keys {
+        label: "Compaction settings".to_string(),
+        keys,
+    };
+    match file {
+        Some(file) => source(
+            "compact.settings",
+            cx.labels.file(&file.path),
+            "sets when Claude Code compacts",
+            if matches!(file.scope, Scope::Project { .. }) {
+                LoadScope::Repo
+            } else {
+                LoadScope::Global
+            },
+            LoadSourceKind::Sent,
+            "This settings file sets when Claude Code compacts. CLAUDE_CODE_AUTO_COMPACT_WINDOW wins over autoCompactWindow, and DISABLE_COMPACT turns compaction off.",
+        )
+        .at(&file.path),
+        None => source(
+            "compact.settings",
+            "Claude Code (built in)",
+            "compacts near the model’s auto-compact window",
+            LoadScope::BuiltIn,
+            LoadSourceKind::Sent,
+            "No settings file changes compaction, so Claude Code uses the model’s default window.",
+        ),
+    }
+    .with(detail)
 }
 
 fn summarize(cx: &Cx<'_>, d: &mut Draft) {

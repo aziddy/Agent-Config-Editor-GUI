@@ -1,5 +1,15 @@
-import { type Selection, sourceBadge, sourceKindLabel, visibleSources } from "@/lib/loadMap";
-import type { LoadBand, LoadBudget, LoadGroup, LoadMap, LoadSource } from "@/lib/types";
+import { RotateCw } from "lucide-react";
+import {
+  AGENT_NAME,
+  compactionMark,
+  type Selection,
+  selectionId,
+  sourceBadge,
+  sourceKindLabel,
+  stepTargets,
+  visibleSources,
+} from "@/lib/loadMap";
+import type { LoadBand, LoadBudget, LoadGroup, LoadMap, LoadSource, LoadSourceKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ROLE_STYLE, SCOPE_STYLE } from "./parts";
 
@@ -9,7 +19,7 @@ const SELECTED = "ring-2 ring-zinc-900 dark:ring-zinc-100";
 const RELATED = "ring-2 ring-zinc-400 dark:ring-zinc-500";
 
 /** Lines from each source card to its group card. On-demand sources end in a ring, the rest in a cross. */
-function Connector({ sources, active }: { sources: LoadSource[]; active: boolean }) {
+function Connector({ sources, active }: { sources: { kind: LoadSourceKind }[]; active: boolean }) {
   const height = sources.length === 0 ? 0 : sources.length * CARD + (sources.length - 1) * GAP;
   const mid = height / 2;
   const sent: number[] = [];
@@ -69,12 +79,15 @@ function SourceCard({
   source,
   badge,
   status,
+  mark,
   ring,
   onSelect,
 }: {
   source: LoadSource;
   badge: string;
   status: string;
+  /** Hover text of the after-compaction mark, when the card comes back after compaction. */
+  mark: string | null;
   ring: "selected" | "related" | null;
   onSelect: () => void;
 }) {
@@ -83,7 +96,7 @@ function SourceCard({
     <button
       type="button"
       aria-pressed={ring === "selected"}
-      title={`${source.title} · ${status}`}
+      title={`${source.title} · ${status}${mark ? ` · ${mark}` : ""}`}
       onClick={onSelect}
       className={cn(
         "flex h-11 w-full min-w-0 items-center gap-2 rounded-md border px-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -96,12 +109,80 @@ function SourceCard({
         <span className="truncate font-mono text-xs font-semibold leading-[18px]">{source.title}</span>
         <span className="truncate text-[11px] leading-4 opacity-80">{source.sub}</span>
       </span>
+      {mark && (
+        <span
+          title={mark}
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-teal-600/40 bg-white/75 text-teal-700 dark:border-teal-400/40 dark:bg-black/30 dark:text-teal-300"
+        >
+          <RotateCw className="h-3 w-3" aria-hidden="true" />
+          <span className="sr-only">{mark}</span>
+        </span>
+      )}
       {badge && (
         <span className="shrink-0 rounded-full border border-black/10 bg-white/75 px-[7px] py-px text-[11px] font-semibold leading-4 text-zinc-700 dark:border-white/15 dark:bg-black/30 dark:text-zinc-200">
           {badge}
         </span>
       )}
     </button>
+  );
+}
+
+/** A group or card above that an after-compaction step sends again. Selecting it goes there. */
+function TargetCard({
+  target,
+  number,
+  ring,
+  onSelect,
+}: {
+  target: Selection;
+  number: number | null;
+  ring: boolean;
+  onSelect: () => void;
+}) {
+  const style = ROLE_STYLE[target.band.role];
+  const source = target.source;
+  const title = source ? source.title : target.group.title;
+  return (
+    <button
+      type="button"
+      title={`${title} · sent again`}
+      onClick={onSelect}
+      className={cn(
+        "flex h-11 w-full min-w-0 items-center gap-2 rounded-md border px-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        source ? SCOPE_STYLE[source.scope].fill : cn("bg-background", style.border),
+        ring && RELATED,
+      )}
+    >
+      <RotateCw className="h-3.5 w-3.5 shrink-0 text-teal-700 dark:text-teal-300" aria-hidden="true" />
+      {!source && number !== null && (
+        <span
+          className={cn(
+            "inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-[5px] text-[11px] font-bold text-white",
+            style.num,
+          )}
+        >
+          {number}
+        </span>
+      )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cn("truncate text-xs font-semibold leading-[18px]", source && "font-mono")}>
+          {title}
+        </span>
+        <span className="truncate text-[11px] leading-4 opacity-80">
+          {source ? source.sub : target.group.sub}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** Content only the session decides, such as the summary. */
+function SessionCard() {
+  return (
+    <div className="flex h-11 w-full min-w-0 flex-col justify-center rounded-md border border-dashed border-zinc-400 px-2.5 text-zinc-700 dark:border-zinc-600 dark:text-zinc-300">
+      <span className="truncate text-xs font-semibold leading-[18px]">From the session</span>
+      <span className="truncate text-[11px] leading-4 opacity-80">Not read from any file</span>
+    </div>
   );
 }
 
@@ -138,6 +219,7 @@ function GroupRow({
   band,
   group,
   number,
+  numbers,
   showDims,
   selection,
   onSelect,
@@ -146,30 +228,54 @@ function GroupRow({
   band: LoadBand;
   group: LoadGroup;
   number: number | null;
+  /** Numbers of the prompt groups, for the cards an after-compaction step points back to. */
+  numbers: Map<string, number>;
   showDims: boolean;
   selection: Selection | null;
   onSelect: (id: string) => void;
 }) {
   const sources = visibleSources(group, showDims);
-  const anySent = sources.some((source) => source.kind === "sent");
+  const step = band.role === "compaction";
+  const targets = step ? stepTargets(map, group, showDims) : [];
+  const refKind: LoadSourceKind = group.afterCompaction?.rule === "onDemand" ? "onDemand" : "sent";
+  const lines = [
+    ...targets.map(() => ({ kind: refKind })),
+    ...sources,
+    ...(group.fromSession ? [{ kind: "sent" as const }] : []),
+  ];
+  const anySent = lines.some((line) => line.kind === "sent");
   const inGroup = selection?.group.id === group.id;
   const groupSelected = inGroup && selection?.source === null;
   const role = ROLE_STYLE[band.role];
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_64px_minmax(0,1fr)] items-center">
       <div className="flex min-w-0 flex-col gap-1.5">
+        {targets.map((target) => {
+          const id = selectionId(target) ?? target.group.id;
+          return (
+            <TargetCard
+              key={`to:${id}`}
+              target={target}
+              number={numbers.get(target.group.id) ?? null}
+              ring={groupSelected}
+              onSelect={() => onSelect(id)}
+            />
+          );
+        })}
         {sources.map((source) => (
           <SourceCard
             key={source.id}
             source={source}
             badge={sourceBadge(source, map.items)}
             status={sourceKindLabel(source.kind, band.role)}
+            mark={step ? null : compactionMark(map, group, source)}
             ring={selection?.source?.id === source.id ? "selected" : groupSelected ? "related" : null}
             onSelect={() => onSelect(source.id)}
           />
         ))}
+        {group.fromSession && <SessionCard />}
       </div>
-      <Connector sources={sources} active={inGroup} />
+      <Connector sources={lines} active={inGroup} />
       <button
         type="button"
         aria-pressed={groupSelected}
@@ -177,7 +283,11 @@ function GroupRow({
         className={cn(
           "flex w-full flex-col gap-[3px] rounded-lg border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           anySent
-            ? cn("bg-background", role.border)
+            ? cn(
+                "bg-background",
+                role.border,
+                step && group.fromSession && targets.length === 0 && "border-dashed",
+              )
             : "border-dashed border-zinc-400 bg-muted/50 dark:border-zinc-600",
           groupSelected && SELECTED,
           inGroup && !groupSelected && RELATED,
@@ -217,10 +327,13 @@ export function Flow({
   onSelect: (id: string) => void;
 }) {
   // Hooks, settings and automations shape the session but are not sent, so they get no number.
+  // After compaction the order starts again, so its steps count from 1.
   const numbers = new Map<string, number>();
+  const steps = new Map<string, number>();
   for (const band of map.bands) {
     if (band.role === "session") continue;
-    for (const group of band.groups) numbers.set(group.id, numbers.size + 1);
+    const into = band.role === "compaction" ? steps : numbers;
+    for (const group of band.groups) into.set(group.id, into.size + 1);
   }
   return (
     <div className="flex flex-col gap-3">
@@ -237,13 +350,25 @@ export function Flow({
           <div className={cn("text-[11px] font-bold uppercase tracking-wide", ROLE_STYLE[band.role].label)}>
             {band.label}
           </div>
+          {band.role === "compaction" && (
+            <p className="-mt-1.5 text-xs text-foreground/80">
+              When a conversation gets long, {AGENT_NAME[map.agent]} replaces it with these, in this order.
+              Cards above marked{" "}
+              <RotateCw
+                className="inline h-3 w-3 align-[-2px] text-teal-700 dark:text-teal-300"
+                aria-hidden="true"
+              />
+              <span className="sr-only">with a circular arrow</span> come back.
+            </p>
+          )}
           {band.groups.map((group) => (
             <GroupRow
               key={group.id}
               map={map}
               band={band}
               group={group}
-              number={numbers.get(group.id) ?? null}
+              number={(band.role === "compaction" ? steps : numbers).get(group.id) ?? null}
+              numbers={numbers}
               showDims={showDims}
               selection={selection}
               onSelect={onSelect}

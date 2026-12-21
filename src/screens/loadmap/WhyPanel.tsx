@@ -4,12 +4,17 @@ import { PathActions } from "@/components/PathActions";
 import { Button } from "@/components/ui/button";
 import {
   COMBINE,
+  cardAfterCompaction,
+  compactionStep,
+  compactionSteps,
   comparison,
   groupedRows,
   itemsOf,
   type Selection,
+  selectionId,
   sourceKindLabel,
   sourceKindTone,
+  stepTargets,
   visibleSources,
 } from "@/lib/loadMap";
 import type { LoadDetail, LoadItem, LoadMap, LoadSource } from "@/lib/types";
@@ -17,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { DetailBlocks, Kicker, Pill, ScopeChip, ScopeSwatch } from "./parts";
 import { SourceViewer } from "./SourceViewer";
 
-type SectionId = "why" | "combine" | "from" | "inside" | "warnings";
+type SectionId = "why" | "combine" | "from" | "after" | "resends" | "inside" | "warnings";
 
 /** A titled part of the panel that folds away. */
 function Section({
@@ -200,6 +205,11 @@ export function WhyPanel({
         : pair.others.find((other) => other.source.id === source.id)?.source.id
       : undefined;
   const count = selection ? insideCount(map, selection) : null;
+  const isStep = selection?.band.role === "compaction";
+  const after = selection && !isStep ? cardAfterCompaction(map, selection.group, selection.source) : null;
+  const step = selection && after?.rule ? compactionStep(map, selection.group, selection.source) : null;
+  const stepNumber = step ? compactionSteps(map).indexOf(step) + 1 : 0;
+  const targets = selection && isStep && !source ? stepTargets(map, selection.group, showDims) : [];
 
   return (
     <aside aria-label="Why" className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -276,7 +286,42 @@ export function WhyPanel({
               <div className="text-xs text-muted-foreground">{selection.group.sub}</div>
               <p className="text-[13px]">{selection.group.why}</p>
               {selection.group.extra && <p className="text-xs text-foreground/80">{selection.group.extra}</p>}
+              {selection.group.fromSession && (
+                <p className="text-xs text-foreground/80">
+                  The conversation decides what this holds. No file on disk sets it.
+                </p>
+              )}
             </Section>
+            {targets.length > 0 && (
+              <Section
+                title="Sends again"
+                aside={targets.length}
+                open={open("resends")}
+                onToggle={() => toggle("resends")}
+              >
+                <div className="flex flex-col">
+                  {targets.map((target) => {
+                    const id = selectionId(target) ?? target.group.id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onSelect(id)}
+                        className="flex items-center gap-1.5 rounded py-1 text-left hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        {target.source && <ScopeSwatch scope={target.source.scope} dim={false} />}
+                        <span
+                          className={cn("min-w-0 flex-1 break-all text-xs", target.source && "font-mono")}
+                        >
+                          {target.source ? target.source.title : target.group.title}
+                        </span>
+                        <Pill tone="gray">{target.band.label.split(" · ")[0]}</Pill>
+                      </button>
+                    );
+                  })}
+                </div>
+              </Section>
+            )}
             {visibleSources(selection.group, showDims).length > 0 && (
               <Section title="Comes from" open={open("from")} onToggle={() => toggle("from")}>
                 <div className="flex flex-col">
@@ -298,6 +343,24 @@ export function WhyPanel({
               </Section>
             )}
           </>
+        )}
+        {selection && after && (
+          <Section title="After compaction" open={open("after")} onToggle={() => toggle("after")}>
+            <div className="flex items-start gap-2">
+              <Pill tone={after.tone}>{after.label}</Pill>
+              <span className="text-xs text-foreground/80">{after.text}</span>
+            </div>
+            {step && (
+              <button
+                type="button"
+                onClick={() => onSelect(step.id)}
+                className="flex flex-col items-start gap-0.5 rounded-md border px-2.5 py-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Kicker>After compaction · step {stepNumber}</Kicker>
+                <span className="text-[13px] font-semibold">{step.title}</span>
+              </button>
+            )}
+          </Section>
         )}
         {selection && count !== null && (
           <Section

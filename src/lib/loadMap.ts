@@ -2,6 +2,7 @@ import { basename, dirname, KIND_LABELS, KIND_ORDER } from "./entities";
 import type {
   Agent,
   EntityKind,
+  LoadAfterRule,
   LoadBand,
   LoadCombine,
   LoadGroup,
@@ -106,8 +107,79 @@ export function sourceKindTone(kind: LoadSourceKind): Tone {
 
 /** Hooks and settings shape the session without being sent, so they "apply". */
 export function sourceKindLabel(kind: LoadSourceKind, role: LoadRole): string {
-  if (kind === "sent" && role === "session") return "Applies";
+  if (kind === "sent" && (role === "session" || role === "compaction")) return "Applies";
   return SOURCE_KIND[kind].label;
+}
+
+export const AFTER_RULE: Record<LoadAfterRule, { label: string; tone: Tone }> = {
+  kept: { label: "Unchanged", tone: "gray" },
+  resent: { label: "Sent again", tone: "green" },
+  onDemand: { label: "Back if needed", tone: "blue" },
+  runs: { label: "Runs again", tone: "green" },
+};
+
+/** The steps of the after-compaction section, in order. */
+export function compactionSteps(map: LoadMap): LoadGroup[] {
+  return map.bands.filter((band) => band.role === "compaction").flatMap((band) => band.groups);
+}
+
+/** The after-compaction step that sends this card, or else its group, again. */
+export function compactionStep(map: LoadMap, group: LoadGroup, source: LoadSource | null): LoadGroup | null {
+  const steps = compactionSteps(map);
+  return (
+    (source ? steps.find((step) => step.resends.includes(source.id)) : undefined) ??
+    steps.find((step) => step.resends.includes(group.id)) ??
+    null
+  );
+}
+
+/** What happens to one card when the agent compacts, or null when the map says nothing about it. */
+export function cardAfterCompaction(
+  map: LoadMap,
+  group: LoadGroup,
+  source: LoadSource | null,
+): { rule: LoadAfterRule | null; label: string; tone: Tone; text: string } | null {
+  const after = group.afterCompaction;
+  if (!after) return null;
+  if (!source) return { rule: after.rule, ...AFTER_RULE[after.rule], text: after.text };
+  if (after.rule === "runs") {
+    return compactionSteps(map).some((step) => step.resends.includes(source.id))
+      ? { rule: "runs", ...AFTER_RULE.runs, text: after.text }
+      : {
+          rule: null,
+          label: "Doesn’t run",
+          tone: "gray",
+          text: "None of the hooks on this card run when the agent compacts.",
+        };
+  }
+  if (source.kind === "onDemand") {
+    return {
+      rule: "onDemand",
+      ...AFTER_RULE.onDemand,
+      text: "It isn’t sent at the start, so after compaction it comes back only when the session needs it again.",
+    };
+  }
+  if (source.kind !== "sent") {
+    return {
+      rule: null,
+      label: "Not sent",
+      tone: "gray",
+      text: "It isn’t sent, so compaction doesn’t bring it back either.",
+    };
+  }
+  return { rule: after.rule, ...AFTER_RULE[after.rule], text: after.text };
+}
+
+/**
+ * Hover text of the mark on a source card that comes back after compaction, or null. Cards sent
+ * with every request get no mark: compaction never removes them.
+ */
+export function compactionMark(map: LoadMap, group: LoadGroup, source: LoadSource): string | null {
+  const after = cardAfterCompaction(map, group, source);
+  if (after?.rule === "resent") return "Sent again after compaction";
+  if (after?.rule === "onDemand") return "Comes back after compaction when needed";
+  if (after?.rule === "runs") return "Runs when the agent compacts";
+  return null;
 }
 
 export const SCOPE_LABEL: Record<LoadScope, string> = {
@@ -163,6 +235,28 @@ export function resolveSelection(map: LoadMap, id: string | null, showDims: bool
 
 export function selectionId(selection: Selection | null): string | null {
   return selection ? (selection.source?.id ?? selection.group.id) : null;
+}
+
+/**
+ * The groups and cards an after-compaction step sends again, in order. A card hidden by the "not
+ * sent" switch is given as its group, so every target can be selected.
+ */
+export function stepTargets(map: LoadMap, step: LoadGroup, showDims: boolean): Selection[] {
+  const out: Selection[] = [];
+  for (const id of step.resends) {
+    for (const band of map.bands) {
+      for (const group of band.groups) {
+        const source = group.sources.find((s) => s.id === id);
+        const hit: Selection | null = source
+          ? { band, group, source: visibleSources(group, showDims).includes(source) ? source : null }
+          : group.id === id
+            ? { band, group, source: null }
+            : null;
+        if (hit && !out.some((known) => selectionId(known) === selectionId(hit))) out.push(hit);
+      }
+    }
+  }
+  return out;
 }
 
 /** Items that come from one source card, or from any card of a group. */

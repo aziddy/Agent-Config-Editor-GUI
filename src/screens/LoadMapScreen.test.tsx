@@ -161,6 +161,34 @@ it("shows why a card is or isn't sent, and what it holds", async () => {
   expect(why().getByRole("button", { name: /harbor\/\.agents\/skills\// })).toBeTruthy();
 });
 
+it("shows what comes back after compaction and links each step to what it sends again", async () => {
+  view();
+  // The default card comes back: it carries the mark, and the Why panel names its step.
+  const card = flow().getByRole("button", { name: /harbor\/\.codex\/config\.toml/ });
+  expect(within(card).getByText("Sent again after compaction")).toBeTruthy();
+  expect(why().getByText("Sent again")).toBeTruthy();
+  await click(why().getByRole("button", { name: /After compaction · step 1/ }));
+  expect(why().getByText("Starting context, rebuilt")).toBeTruthy();
+  await click(why().getByRole("button", { name: /AGENTS\.md instructions/ }));
+  expect(why().getByText("One file per folder from the root down.")).toBeTruthy();
+
+  // A replaced value isn't sent, so it doesn't come back either.
+  await click(flow().getByRole("button", { name: /~\/\.codex\/config\.toml/ }));
+  expect(why().getByText("Not sent")).toBeTruthy();
+  expect(why().queryByRole("button", { name: /After compaction · step/ })).toBeNull();
+
+  // The summary comes from the session, and the step's cards point back up the flow.
+  await click(flow().getByRole("button", { name: /Summary of the rest/ }));
+  expect(flow().getByText("From the session")).toBeTruthy();
+  expect(why().getByText("The conversation decides what this holds. No file on disk sets it.")).toBeTruthy();
+  // The group itself, then the step's card that points back to it.
+  const skills = flow().getAllByRole("button", { name: /Skills list \(2\)/ });
+  expect(skills).toHaveLength(2);
+  await click(skills[1] as HTMLElement);
+  expect(why().getByText("Names and descriptions of the skills.")).toBeTruthy();
+  expect(skills[0]?.getAttribute("aria-pressed")).toBe("true");
+});
+
 it("hides what isn't sent and moves the selection off a hidden card", async () => {
   view();
   await click(flow().getByRole("button", { name: /~\/\.codex\/config\.toml/ }));

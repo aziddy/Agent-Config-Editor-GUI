@@ -72,6 +72,12 @@ export const ROLE_STYLE: Record<LoadRole, { band: string; label: string; border:
     border: "border-zinc-400 dark:border-zinc-600",
     num: "bg-zinc-500",
   },
+  compaction: {
+    band: "border border-teal-200 bg-teal-50/60 dark:border-teal-900 dark:bg-teal-950/20",
+    label: "text-teal-800 dark:text-teal-300",
+    border: "border-teal-700 dark:border-teal-600",
+    num: "bg-teal-700 dark:bg-teal-600",
+  },
 };
 
 const TONE_STYLE: Record<Tone, string> = {

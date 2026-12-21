@@ -1156,6 +1156,29 @@ pub enum LoadRole {
     Context,
     /// Takes effect around the session without being part of the prompt.
     Session,
+    /// What the model gets again after the agent compacts a long conversation.
+    Compaction,
+}
+
+/// What happens to a group when the agent compacts a long conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadAfterRule {
+    /// Sent with every request, so compaction doesn't touch it.
+    Kept,
+    /// Sent again after compaction, read or rebuilt fresh.
+    Resent,
+    /// Comes back only when the session needs it again.
+    OnDemand,
+    /// Hooks that run when the agent compacts.
+    Runs,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadAfter {
+    pub rule: LoadAfterRule,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1243,6 +1266,12 @@ pub struct LoadGroup {
     pub extra: Option<String>,
     pub budget: Option<LoadBudget>,
     pub sources: Vec<LoadSource>,
+    /// What happens to this group when the agent compacts a long conversation.
+    pub after_compaction: Option<LoadAfter>,
+    /// After-compaction steps: ids of the groups or cards above that this step sends again.
+    pub resends: Vec<String>,
+    /// After-compaction steps: the session decides the content, not files on disk.
+    pub from_session: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

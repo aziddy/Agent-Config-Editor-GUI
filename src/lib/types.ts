@@ -732,7 +732,19 @@ export type LoadStatus =
 
 export type LoadCombine = "replaced" | "perKey" | "combined" | "alongside" | "used";
 
-export type LoadRole = "developer" | "user" | "system" | "context" | "session";
+export type LoadRole = "developer" | "user" | "system" | "context" | "session" | "compaction";
+
+/**
+ * What happens to a group when the agent compacts a long conversation: kept (sent with every
+ * request), resent (read or rebuilt again), onDemand (back only when the session needs it) or
+ * runs (hooks that run on compaction).
+ */
+export type LoadAfterRule = "kept" | "resent" | "onDemand" | "runs";
+
+export interface LoadAfter {
+  rule: LoadAfterRule;
+  text: string;
+}
 
 export interface LoadCombineNote {
   rule: LoadCombine;
@@ -796,6 +808,12 @@ export interface LoadGroup {
   extra: string | null;
   budget: LoadBudget | null;
   sources: LoadSource[];
+  /** What happens to this group when the agent compacts. */
+  afterCompaction: LoadAfter | null;
+  /** After-compaction steps: ids of the groups or cards above that this step sends again. */
+  resends: string[];
+  /** After-compaction steps: the session decides the content, not files on disk. */
+  fromSession: boolean;
 }
 
 export interface LoadBand {

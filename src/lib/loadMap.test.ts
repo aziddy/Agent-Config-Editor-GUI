@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import {
+  cardAfterCompaction,
   clampDockWidth,
+  compactionMark,
+  compactionStep,
   comparison,
   dockFitsBeside,
   dockMaxWidth,
@@ -16,8 +19,10 @@ import {
   sourceBadge,
   sourceKindLabel,
   statusLabel,
+  stepTargets,
 } from "./loadMap";
 import { harborMap } from "./loadMap.fixture";
+import type { LoadSource } from "./types";
 
 it("falls back to the map's default card, and past a hidden one", () => {
   const map = harborMap();
@@ -27,6 +32,54 @@ it("falls back to the map's default card, and past a hidden one", () => {
   // A card that isn't sent can only be selected while those cards are shown.
   expect(selectionId(resolveSelection(map, "di.user", true))).toBe("di.user");
   expect(selectionId(resolveSelection(map, "di.user", false))).toBe("di.layer.0");
+});
+
+it("says what comes back after compaction, card by card", () => {
+  const map = harborMap();
+  const [developer, user, compaction, session] = map.bands;
+  const di = developer?.groups[0];
+  const docs = user?.groups[0];
+  const hooks = session?.groups[0];
+  if (!di || !docs || !hooks || !compaction) throw new Error("fixture changed");
+  const [sent, replaced] = di.sources;
+  const offPath = docs.sources[1];
+  if (!sent || !replaced || !offPath) throw new Error("fixture changed");
+
+  // A sent card comes back with its group; one that isn't sent doesn't.
+  expect(compactionMark(map, di, sent)).toBe("Sent again after compaction");
+  expect(cardAfterCompaction(map, di, replaced)?.label).toBe("Not sent");
+  expect(compactionMark(map, di, replaced)).toBeNull();
+  expect(compactionMark(map, docs, offPath)).toBeNull();
+  expect(compactionStep(map, di, sent)?.id).toBe("compact.context");
+  // A group the map says nothing about gets no mark.
+  expect(compactionMark(map, hooks, hooks.sources[0] as LoadSource)).toBeNull();
+
+  // A card that waits for the session comes back the same way.
+  const later = { ...sent, kind: "onDemand" as const };
+  expect(cardAfterCompaction(map, di, later)?.label).toBe("Back if needed");
+
+  // Hooks run again only from the cards the hooks step names.
+  const runs = structuredClone(map);
+  const runHooks = runs.bands[3]?.groups[0];
+  const step = runs.bands[2]?.groups[1];
+  if (!runHooks || !step) throw new Error("fixture changed");
+  runHooks.afterCompaction = { rule: "runs", text: "Runs on compaction." };
+  const card = runHooks.sources[0] as LoadSource;
+  expect(cardAfterCompaction(runs, runHooks, card)?.label).toBe("Doesn’t run");
+  step.resends = [card.id];
+  expect(compactionMark(runs, runHooks, card)).toBe("Runs when the agent compacts");
+});
+
+it("points a step at the groups and cards it sends again, falling back to a hidden card's group", () => {
+  const map = harborMap();
+  const context = map.bands[2]?.groups[0];
+  if (!context) throw new Error("fixture changed");
+  expect(stepTargets(map, context, true).map(selectionId)).toEqual(["di", "skills", "docs"]);
+  context.resends = ["di.user", "di", "missing"];
+  expect(stepTargets(map, context, true).map(selectionId)).toEqual(["di.user", "di"]);
+  // With cards that aren't sent hidden, the card is shown as its group, once.
+  expect(stepTargets(map, context, false).map(selectionId)).toEqual(["di"]);
+  expect(sourceKindLabel("sent", "compaction")).toBe("Applies");
 });
 
 it("labels a card with its item count, else with what opening it shows", () => {

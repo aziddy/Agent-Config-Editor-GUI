@@ -22,8 +22,9 @@
 //!   three built-in roles. The closest role wins a name clash.
 
 use super::{
-    chain, count, group, index_project, is_live, item, keys_detail, name_list, num, outline, read,
-    same_path, source, text_detail, Draft, Labels,
+    chain, compaction_hooks, compaction_hooks_after, count, group, index_project, is_live, item,
+    keys_detail, name_list, num, outline, read, same_path, source, text_detail, CompactionHooks,
+    Draft, Labels,
 };
 use crate::codex::config_toml::{self, table_like_to_json, CodexConfig};
 use crate::codex::skills::{self, SkillSource};
@@ -31,8 +32,8 @@ use crate::codex::{agents, automations, hooks, plugins};
 use crate::fsutil::{self, Homes};
 use crate::memories;
 use crate::model::{
-    AppSettings, EntityKind, LoadBand, LoadBudget, LoadCombine, LoadGroup, LoadRole, LoadScope,
-    LoadSource, LoadSourceKind, LoadStatus, Scope, Skill,
+    AppSettings, EntityKind, LoadAfterRule, LoadBand, LoadBudget, LoadCombine, LoadDetail,
+    LoadGroup, LoadKey, LoadRole, LoadScope, LoadSource, LoadSourceKind, LoadStatus, Scope, Skill,
 };
 use crate::scan::{ScanCtx, ScanOut};
 use serde_json::{Map, Value};
@@ -159,12 +160,13 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
     };
     d.trusted = cx.trusted;
 
-    let roles = roles_group(&cx, &mut out, &mut d);
-    let base = base_group(&cx);
-    let instructions = developer_instructions_group(&cx, &mut d);
-    let skill_list = skills_group(&cx, &mut out, &mut d);
-    let permissions = permissions_group(&cx, &out, &mut d);
-    let docs = agents_md_group(&cx, &mut d);
+    let roles = roles_group(&cx, &mut out, &mut d).after(LoadAfterRule::Kept, EVERY_REQUEST);
+    let base = base_group(&cx).after(LoadAfterRule::Kept, EVERY_REQUEST);
+    let instructions =
+        developer_instructions_group(&cx, &mut d).after(LoadAfterRule::Resent, REBUILT);
+    let skill_list = skills_group(&cx, &mut out, &mut d).after(LoadAfterRule::Resent, REBUILT);
+    let permissions = permissions_group(&cx, &out, &mut d).after(LoadAfterRule::Resent, REBUILT);
+    let docs = agents_md_group(&cx, &mut d).after(LoadAfterRule::Resent, REBUILT);
     let environment = group(
         "env",
         "Environment context",
@@ -178,8 +180,11 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
             LoadSourceKind::Sent,
             "Codex writes this from the session itself. Nothing in your files changes it.",
         )],
-    );
-    let hook_group = hooks_group(&cx, &out, &mut d);
+    )
+    .after(LoadAfterRule::Resent, REBUILT);
+    let mut hook_group = hooks_group(&cx, &out, &mut d);
+    let compact_hooks = compaction_hooks(&d.items, &out.hooks);
+    hook_group.after_compaction = compaction_hooks_after("Codex", &compact_hooks.events);
     let automation_group = automations_group(&cx, &out, &mut d);
 
     summarize(&cx, &mut d, &instructions, &docs);
@@ -200,8 +205,186 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
         role: LoadRole::Session,
         groups: session,
     });
+    // After the prompt, before what runs around the session.
+    let after = compaction_band(&cx, &d.bands, &compact_hooks);
+    d.bands.insert(d.bands.len() - 1, after);
     finish_notes(&cx, &mut d);
     d
+}
+
+// ---------------------------------------------------------------------------
+// After compaction
+// ---------------------------------------------------------------------------
+
+const EVERY_REQUEST: &str = "Sent with every request, so compaction doesn’t remove it.";
+const REBUILT: &str = "Sent again after compaction. Codex rebuilds the starting context from the current session, so edits made since the session started can show up.";
+
+/// Config keys that change when Codex compacts and what the summary says.
+const COMPACTION_KEYS: [&str; 5] = [
+    "compact_prompt",
+    "experimental_compact_prompt_file",
+    "model_auto_compact_token_limit",
+    "model_auto_compact_token_limit_scope",
+    "model_post_turn_compact_threshold_percent",
+];
+
+/// What the history holds after Codex compacts, in order, as the codex-cli source builds it:
+/// tools and base instructions, your recent messages, the rebuilt starting context, the summary.
+fn compaction_band(cx: &Cx<'_>, bands: &[LoadBand], hooks: &CompactionHooks) -> LoadBand {
+    let custom = cx
+        .effective("compact_prompt")
+        .and_then(Value::as_str)
+        .is_some()
+        || cx
+            .effective("experimental_compact_prompt_file")
+            .and_then(Value::as_str)
+            .is_some();
+    let mut groups = vec![
+        group(
+            "compact.tools",
+            "Tools and Codex’s instructions",
+            "unchanged · sent with every request",
+            "Tool definitions and Codex’s own instructions go with every request, so compaction doesn’t change them.",
+            Vec::new(),
+        )
+        .resending(&["roles", "base"], bands),
+        group(
+            "compact.messages",
+            "Your recent messages",
+            "from the session · newest first, up to 20,000 tokens",
+            "Codex keeps your latest messages word for word, newest first, up to about 20,000 tokens. Older messages survive only in the summary. When the model provider compacts the conversation itself, Codex keeps up to 64,000 tokens of them instead.",
+            Vec::new(),
+        )
+        .session_only(),
+        group(
+            "compact.context",
+            "Starting context, rebuilt",
+            "read again · instructions, skills, permissions, AGENTS.md, environment",
+            "Codex builds the starting context again from the current session and puts it back before your last message, so edits made since the session started can show up.",
+            Vec::new(),
+        )
+        .resending(&["di", "skills", "perm", "docs", "env"], bands),
+        group(
+            "compact.summary",
+            "Summary of the rest",
+            if custom {
+                "from the session · written with your compaction prompt"
+            } else {
+                "from the session · written with Codex’s built-in prompt"
+            },
+            "The model summarizes everything that isn’t kept, using the compaction prompt, and Codex marks the result as a summary from an earlier model. Codex compacts when the conversation reaches the auto-compaction limit, or when you run /compact.",
+            vec![compaction_settings(cx)],
+        )
+        .session_only(),
+    ];
+    let mut hook_step = group(
+        "compact.hooks",
+        "Hooks on compaction",
+        if hooks.events.is_empty() {
+            "None set up".to_string()
+        } else {
+            hooks.events.join(" · ")
+        },
+        if hooks.events.is_empty() {
+            "PreCompact and PostCompact hooks run around compaction, and SessionStart hooks whose matcher allows compact run after it. None are set up for this start."
+        } else {
+            "PreCompact hooks run before Codex compacts and can stop it, PostCompact hooks run after, and SessionStart hooks whose matcher allows compact (or that have no matcher) run before the next request. This map can’t see every matcher, so check the hooks themselves."
+        },
+        Vec::new(),
+    );
+    hook_step = hook_step.resending(&hooks.sources, bands);
+    groups.push(hook_step);
+    LoadBand {
+        label: "After compaction · what the model gets again".to_string(),
+        role: LoadRole::Compaction,
+        groups,
+    }
+}
+
+/// Where the compaction settings come from, with their effective values.
+fn compaction_settings(cx: &Cx<'_>) -> LoadSource {
+    let value = |key: &str| cx.effective(key);
+    let keys = vec![
+        LoadKey {
+            key: "compact_prompt".to_string(),
+            value: match value("compact_prompt").and_then(Value::as_str) {
+                Some(text) => format!("your prompt · {}", count(text.chars().count(), "character")),
+                None => "Codex’s built-in prompt".to_string(),
+            },
+        },
+        LoadKey {
+            key: "experimental_compact_prompt_file".to_string(),
+            value: value("experimental_compact_prompt_file")
+                .and_then(Value::as_str)
+                .map_or_else(|| "not set".to_string(), str::to_string),
+        },
+        LoadKey {
+            key: "model_auto_compact_token_limit".to_string(),
+            value: match value("model_auto_compact_token_limit").and_then(Value::as_u64) {
+                Some(limit) => format!("{} tokens", num(limit)),
+                None => "set by the model".to_string(),
+            },
+        },
+        LoadKey {
+            key: "model_auto_compact_token_limit_scope".to_string(),
+            value: value("model_auto_compact_token_limit_scope")
+                .and_then(Value::as_str)
+                .map_or_else(|| "total (default)".to_string(), str::to_string),
+        },
+        LoadKey {
+            key: "model_post_turn_compact_threshold_percent".to_string(),
+            value: match value("model_post_turn_compact_threshold_percent").and_then(Value::as_u64)
+            {
+                Some(0) | None => "off".to_string(),
+                Some(percent) => format!("{percent}% after a final answer"),
+            },
+        },
+    ];
+    // The closest trusted layer that sets any of the keys, else the user config.
+    let layer = cx
+        .layers
+        .iter()
+        .rev()
+        .filter(|l| l.trusted)
+        .find(|l| COMPACTION_KEYS.iter().any(|key| l.table.contains_key(*key)));
+    let in_user = COMPACTION_KEYS.iter().any(|key| cx.user.contains_key(*key));
+    let detail = LoadDetail::Keys {
+        label: "Compaction settings".to_string(),
+        keys,
+    };
+    let mut card = match (layer, in_user) {
+        (Some(layer), _) => source(
+            "compact.settings",
+            layer_label(cx, layer),
+            "sets how and when Codex compacts",
+            LoadScope::Repo,
+            LoadSourceKind::Sent,
+            "The project config sets compaction keys; they win over your user config.",
+        )
+        .at(&layer.config.clone().unwrap_or_else(|| layer.dot.join("config.toml"))),
+        (None, true) => source(
+            "compact.settings",
+            cx.user_label.clone(),
+            "sets how and when Codex compacts",
+            LoadScope::Global,
+            LoadSourceKind::Sent,
+            "Your config sets compaction keys.",
+        )
+        .at(&cx.config.path),
+        (None, false) => source(
+            "compact.settings",
+            "Codex (built in)",
+            "built-in prompt · threshold from the model",
+            LoadScope::BuiltIn,
+            LoadSourceKind::Sent,
+            "No config sets compaction keys, so Codex uses its built-in summary prompt and the model’s threshold.",
+        ),
+    }
+    .with(detail);
+    if let Some(prompt) = value("compact_prompt").and_then(Value::as_str) {
+        card = card.with(text_detail("compact_prompt", "compact_prompt", prompt));
+    }
+    card
 }
 
 /// The nearest folder at or above `start` holding a project root marker, else `start`.
@@ -2317,6 +2500,9 @@ fn summarize(cx: &Cx<'_>, d: &mut Draft, instructions: &LoadGroup, docs: &LoadGr
 fn finish_notes(cx: &Cx<'_>, d: &mut Draft) {
     d.notes.push(
         "Worked out from the files on disk with the rules of codex-cli 0.178. Run codex debug prompt-input in the start folder to see the exact prompt, including Codex’s built-in text.".to_string(),
+    );
+    d.notes.push(
+        "After compaction follows the codex-cli 0.178 source and recorded sessions. What the summary says depends on the conversation, so the map can’t show it in advance.".to_string(),
     );
     if let Some(profile) = cx.user.get("profile").and_then(Value::as_str) {
         d.notes.push(format!(

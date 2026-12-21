@@ -50,6 +50,9 @@ export function harborMap(): LoadMap {
             why: "One text value; the closest layer wins.",
             extra: null,
             budget: null,
+            afterCompaction: { rule: "resent", text: "Rebuilt from the current session after compaction." },
+            resends: [],
+            fromSession: false,
             sources: [
               source({
                 id: "di.layer.0",
@@ -85,6 +88,9 @@ export function harborMap(): LoadMap {
             why: "Names and descriptions of the skills.",
             extra: null,
             budget: null,
+            afterCompaction: { rule: "resent", text: "Rebuilt from the current session after compaction." },
+            resends: [],
+            fromSession: false,
             sources: [
               source({
                 id: "skills.codex",
@@ -115,6 +121,9 @@ export function harborMap(): LoadMap {
             why: "One file per folder from the root down.",
             extra: null,
             budget: { limit: 32768, parts: [2048] },
+            afterCompaction: { rule: "resent", text: "Rebuilt from the current session after compaction." },
+            resends: [],
+            fromSession: false,
             sources: [
               source({
                 id: "docs.chain.0",
@@ -147,6 +156,44 @@ export function harborMap(): LoadMap {
         ],
       },
       {
+        label: "After compaction · what the model gets again",
+        role: "compaction",
+        groups: [
+          {
+            id: "compact.context",
+            title: "Starting context, rebuilt",
+            sub: "read again · instructions, skills, AGENTS.md",
+            why: "Codex builds the starting context again after compaction.",
+            extra: null,
+            budget: null,
+            sources: [],
+            afterCompaction: null,
+            resends: ["di", "skills", "docs"],
+            fromSession: false,
+          },
+          {
+            id: "compact.summary",
+            title: "Summary of the rest",
+            sub: "from the session · written with Codex’s built-in prompt",
+            why: "The model summarizes everything that isn’t kept.",
+            extra: null,
+            budget: null,
+            sources: [
+              source({
+                id: "compact.settings",
+                title: "Codex (built in)",
+                sub: "built-in prompt · threshold from the model",
+                scope: "builtIn",
+                kind: "sent",
+              }),
+            ],
+            afterCompaction: null,
+            resends: [],
+            fromSession: true,
+          },
+        ],
+      },
+      {
         label: "Around the session · not part of the prompt",
         role: "session",
         groups: [
@@ -157,6 +204,9 @@ export function harborMap(): LoadMap {
             why: "Commands run around the session.",
             extra: null,
             budget: null,
+            afterCompaction: null,
+            resends: [],
+            fromSession: false,
             sources: [
               source({
                 id: "hooks.user",
