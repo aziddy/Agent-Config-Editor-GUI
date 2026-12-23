@@ -1,4 +1,4 @@
-import { ChevronRight, Columns2, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleCheck, Columns2, TriangleAlert } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { PathActions } from "@/components/PathActions";
 import { Button } from "@/components/ui/button";
@@ -17,9 +17,9 @@ import {
   stepTargets,
   visibleSources,
 } from "@/lib/loadMap";
-import type { LoadDetail, LoadItem, LoadMap, LoadSource } from "@/lib/types";
+import type { LoadDetail, LoadItem, LoadMap, LoadSetting, LoadSource } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { DetailBlocks, Kicker, Pill, ScopeChip, ScopeSwatch } from "./parts";
+import { DetailBlocks, Kicker, Pill, ScopeChip, ScopeSwatch, SettingText } from "./parts";
 import { SourceViewer } from "./SourceViewer";
 
 type SectionId = "why" | "combine" | "from" | "after" | "resends" | "inside" | "warnings";
@@ -80,6 +80,26 @@ function filesOf(source: LoadSource): { path: string; focusKey: string | null; d
     files.set(path, file);
   }
   return [...files.values()];
+}
+
+/** Whether the setting behind a card is on: green when it is, amber like a warning when it isn't. */
+function SettingNotice({ setting }: { setting: LoadSetting }) {
+  const Icon = setting.on ? CircleCheck : TriangleAlert;
+  return (
+    <div
+      className={cn(
+        "flex items-start gap-1.5 rounded-md border px-3 py-2 text-[13px] font-semibold",
+        setting.on
+          ? "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-100"
+          : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200",
+      )}
+    >
+      <Icon className="mt-[3px] h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">
+        <SettingText setting={setting} />
+      </span>
+    </div>
+  );
 }
 
 /** What a card holds: its file, then every skill, server and so on by status. */
@@ -204,6 +224,7 @@ export function WhyPanel({
           : undefined
         : pair.others.find((other) => other.source.id === source.id)?.source.id
       : undefined;
+  const groupSetting = selection?.group.sources.find((item) => item.setting)?.setting ?? null;
   const count = selection ? insideCount(map, selection) : null;
   const isStep = selection?.band.role === "compaction";
   const after = selection && !isStep ? cardAfterCompaction(map, selection.group, selection.source) : null;
@@ -259,7 +280,11 @@ export function WhyPanel({
         {selection && source && (
           <>
             <Section title="Why" open={open("why")} onToggle={() => toggle("why")}>
-              <div className="text-xs text-muted-foreground">{source.sub}</div>
+              {source.setting && <SettingNotice setting={source.setting} />}
+              {/* When the setting is off, the subtitle only repeats it. */}
+              {source.setting?.on !== false && (
+                <div className="text-xs text-muted-foreground">{source.sub}</div>
+              )}
               <p className="text-[13px]">{source.why}</p>
               <button
                 type="button"
@@ -283,6 +308,7 @@ export function WhyPanel({
         {selection && !source && (
           <>
             <Section title="Why" open={open("why")} onToggle={() => toggle("why")}>
+              {groupSetting && <SettingNotice setting={groupSetting} />}
               <div className="text-xs text-muted-foreground">{selection.group.sub}</div>
               <p className="text-[13px]">{selection.group.why}</p>
               {selection.group.extra && <p className="text-xs text-foreground/80">{selection.group.extra}</p>}

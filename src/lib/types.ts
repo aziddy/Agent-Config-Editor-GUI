@@ -783,6 +783,14 @@ export type LoadDetail =
     }
   | { type: "keys"; label: string; keys: LoadKey[] };
 
+/** The on/off setting that decides whether a source may be sent, such as Codex's `use_memories`. */
+export interface LoadSetting {
+  key: string;
+  on: boolean;
+  /** No config file sets it, so this is the agent's own default. */
+  byDefault: boolean;
+}
+
 export interface LoadSource {
   id: string;
   title: string;
@@ -790,6 +798,7 @@ export interface LoadSource {
   scope: LoadScope;
   kind: LoadSourceKind;
   why: string;
+  setting: LoadSetting | null;
   combine: LoadCombineNote | null;
   path: string | null;
   detail: LoadDetail[];

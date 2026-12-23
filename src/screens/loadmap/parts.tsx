@@ -1,7 +1,7 @@
 import { Bot, Brain, Clock, Package, Plug, Sparkles, Terminal, Webhook } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { SCOPE_LABEL, type Tone } from "@/lib/loadMap";
-import type { EntityKind, LoadDetail, LoadRole, LoadScope } from "@/lib/types";
+import type { EntityKind, LoadDetail, LoadRole, LoadScope, LoadSetting } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export const KIND_ICONS: Record<EntityKind, ComponentType<{ className?: string }>> = {
@@ -102,6 +102,24 @@ export function Pill({ tone, children, className }: { tone: Tone; children: Reac
     >
       {children}
     </span>
+  );
+}
+
+/** A setting and its value in words, the value green when it is on and red when it is off. */
+export function SettingText({ setting }: { setting: LoadSetting }) {
+  return (
+    <>
+      {setting.on ? "On" : "Off"}: {setting.key} is{" "}
+      <span
+        className={cn(
+          "font-semibold",
+          setting.on ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400",
+        )}
+      >
+        {String(setting.on)}
+      </span>
+      {setting.byDefault && " by default"}
+    </>
   );
 }
 

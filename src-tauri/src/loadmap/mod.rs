@@ -20,7 +20,7 @@ use crate::memories;
 use crate::model::{
     Agent, AppSettings, EntityKind, HookEvent, LoadAfter, LoadAfterRule, LoadBand, LoadCombine,
     LoadCombineNote, LoadDetail, LoadGroup, LoadHeading, LoadItem, LoadKey, LoadMap, LoadScope,
-    LoadSource, LoadSourceKind, LoadStartDir, LoadStatus, LoadWarning, Skill,
+    LoadSetting, LoadSource, LoadSourceKind, LoadStartDir, LoadStatus, LoadWarning, Skill,
 };
 use serde_json::{Map, Value};
 use std::collections::{HashSet, VecDeque};
@@ -171,6 +171,7 @@ pub(crate) fn source(
         scope,
         kind,
         why: why.into(),
+        setting: None,
         combine: None,
         path: None,
         detail: Vec::new(),
@@ -178,6 +179,11 @@ pub(crate) fn source(
 }
 
 impl LoadSource {
+    pub(crate) fn setting(mut self, setting: LoadSetting) -> Self {
+        self.setting = Some(setting);
+        self
+    }
+
     pub(crate) fn combine(mut self, rule: LoadCombine, text: impl Into<String>) -> Self {
         self.combine = Some(LoadCombineNote {
             rule,

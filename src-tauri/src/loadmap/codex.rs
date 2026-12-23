@@ -36,7 +36,8 @@ use crate::fsutil::{self, Homes};
 use crate::memories;
 use crate::model::{
     AppSettings, EntityKind, LoadAfterRule, LoadBand, LoadBudget, LoadCombine, LoadDetail,
-    LoadGroup, LoadKey, LoadRole, LoadScope, LoadSource, LoadSourceKind, LoadStatus, Scope, Skill,
+    LoadGroup, LoadKey, LoadRole, LoadScope, LoadSetting, LoadSource, LoadSourceKind, LoadStatus,
+    Scope, Skill,
 };
 use crate::scan::{ScanCtx, ScanOut};
 use serde_json::{Map, Value};
@@ -1029,33 +1030,38 @@ fn memory_folder(cx: &Cx<'_>) -> PathBuf {
     }
 }
 
-/// Why Codex sends no memories, as a card subtitle and an explanation. `None` when it may.
-fn memories_off(cx: &Cx<'_>) -> Option<(&'static str, String)> {
+/// The setting that decides whether Codex may send memories, and when it is off, why.
+fn memories_setting(cx: &Cx<'_>) -> (LoadSetting, Option<String>) {
+    let setting = |key: &str, on: bool, by_default: bool| LoadSetting {
+        key: key.to_string(),
+        on,
+        by_default,
+    };
     let kept = "Files already in the memories folder stay there.";
     match cx.effective_in("features", &["memories", "memory_tool"]) {
         Some((value, _)) if value.as_bool() == Some(true) => {}
         Some((_, file)) => {
-            return Some((
-                "Off: the memories feature is off",
-                format!("The memories feature is turned off under [features] in {file}, so Codex neither saves nor sends memories. {kept}"),
-            ))
+            return (
+                setting("features.memories", false, false),
+                Some(format!("The memories feature is turned off under [features] in {file}, so Codex neither saves nor sends memories. {kept}")),
+            )
         }
         None => {
-            return Some((
-                "Off: the memories feature isn’t on",
-                format!(
+            return (
+                setting("features.memories", false, true),
+                Some(format!(
                     "Codex’s memories feature is off by default. Set memories = true under [features] in {} to turn it on.",
                     cx.user_label
-                ),
-            ))
+                )),
+            )
         }
     }
     match cx.effective_in("memories", &["use_memories"]) {
-        Some((value, file)) if value.as_bool() == Some(false) => Some((
-            "Off: use_memories is false",
-            format!("use_memories is false under [memories] in {file}, so new chats don’t get memories. {kept}"),
-        )),
-        _ => None,
+        Some((value, file)) if value.as_bool() == Some(false) => (
+            setting("use_memories", false, false),
+            Some(format!("use_memories is false under [memories] in {file}, so new chats don’t get memories. {kept}")),
+        ),
+        value => (setting("use_memories", true, value.is_none()), None),
     }
 }
 
@@ -1069,11 +1075,17 @@ fn memory_group(cx: &Cx<'_>, d: &mut Draft) -> LoadGroup {
     let length = text.as_deref().map_or(0, |t| t.trim().len());
     let cut_tokens = length.saturating_sub(limit).div_ceil(BYTES_PER_TOKEN);
 
-    let (status, kind, sub, why) = if let Some((sub, why)) = memories_off(cx) {
+    let (setting, off) = memories_setting(cx);
+    let (status, kind, sub, why) = if let Some(why) = off {
+        let default = if setting.by_default {
+            " by default"
+        } else {
+            ""
+        };
         (
             LoadStatus::Off,
             LoadSourceKind::Skipped,
-            sub.to_string(),
+            format!("Off: {} is false{default}", setting.key),
             why,
         )
     } else if length == 0 {
@@ -1143,7 +1155,8 @@ fn memory_group(cx: &Cx<'_>, d: &mut Draft) -> LoadGroup {
             kind,
             why,
         ),
-    };
+    }
+    .setting(setting);
     let mut g = group(
         "memory",
         "Memories",

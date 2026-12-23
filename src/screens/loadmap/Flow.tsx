@@ -15,7 +15,7 @@ import {
 } from "@/lib/loadMap";
 import type { LoadBand, LoadBudget, LoadGroup, LoadMap, LoadSource, LoadSourceKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { ROLE_STYLE, SCOPE_STYLE } from "./parts";
+import { ROLE_STYLE, SCOPE_STYLE, SettingText } from "./parts";
 
 /** Heights of a source card and of a one-line row (a step's pointer or session card). */
 const CARD = 44;
@@ -220,7 +220,12 @@ function SourceCard({
     >
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate font-mono text-xs font-semibold leading-[18px]">{source.title}</span>
-        <span className="truncate text-[11px] leading-4 opacity-80">{source.sub}</span>
+        <span className="truncate text-[11px] leading-4 opacity-80">
+          {source.setting && <SettingText setting={source.setting} />}
+          {/* When the setting is off, the subtitle only repeats it. */}
+          {source.setting?.on && " · "}
+          {source.setting?.on !== false && source.sub}
+        </span>
       </span>
       {mark && (
         <span

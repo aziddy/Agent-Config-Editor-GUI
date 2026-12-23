@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { harborMap } from "@/lib/loadMap.fixture";
-import type { LoadMap, Snapshot } from "@/lib/types";
+import type { LoadMap, LoadSetting, LoadSource, Snapshot } from "@/lib/types";
 import { usePlanStore } from "@/state/planStore";
 import { useUiStore } from "@/state/uiStore";
 import { useUnsavedChangesStore } from "@/state/unsavedChangesStore";
@@ -196,6 +196,88 @@ it("shows why a card is or isn't sent, and what it holds", async () => {
   await click(why().getByRole("button", { name: /Goes into/ }));
   expect(why().getByText("Comes from")).toBeTruthy();
   expect(why().getByRole("button", { name: /harbor\/\.agents\/skills\// })).toBeTruthy();
+});
+
+/** The harbor map with a Memories group whose card is decided by `setting`. */
+function mapWithMemories(setting: LoadSetting, card: Pick<LoadSource, "sub" | "kind">): LoadMap {
+  const map = harborMap();
+  map.bands[0]?.groups.push({
+    id: "memory",
+    title: "Memories",
+    sub: "Group subtitle",
+    why: "What Codex saved from earlier chats.",
+    extra: null,
+    budget: null,
+    afterCompaction: null,
+    resends: [],
+    fromSession: false,
+    sources: [
+      {
+        id: "memory.summary",
+        title: "~/.codex/memories/memory_summary.md",
+        scope: "global",
+        why: "Why memory.summary.",
+        setting,
+        combine: null,
+        path: null,
+        detail: [],
+        ...card,
+      },
+    ],
+  });
+  return map;
+}
+
+/** The box naming the setting: its text, its box color and the color of the value. */
+function settingBox(value: "true" | "false") {
+  const word = why().getByText(value);
+  const box = word.parentElement?.parentElement;
+  return { text: box?.textContent, box: box?.className, value: word.className };
+}
+
+it("warns in amber, with a red value, when a setting keeps a card out", async () => {
+  view(
+    undefined,
+    mapWithMemories(
+      { key: "use_memories", on: false, byDefault: false },
+      { sub: "Off: use_memories is false", kind: "skipped" },
+    ),
+  );
+  const memories = flow().getByRole("button", { name: /memory_summary\.md/ });
+  expect(memories.textContent).toContain("Off: use_memories is false");
+  expect(within(memories).getByText("false").className).toContain("text-red-700");
+  await click(memories);
+  const shown = settingBox("false");
+  expect(shown.text).toBe("Off: use_memories is false");
+  expect(shown.box).toContain("bg-amber-50");
+  expect(shown.value).toContain("text-red-700");
+  // The box replaces the subtitle, which says the same.
+  expect(why().queryByText("Off: use_memories is false")).toBeNull();
+  expect(why().getByText("Why memory.summary.")).toBeTruthy();
+
+  // The group says it too, so it can be seen while the card is hidden.
+  await click(why().getByRole("button", { name: /Would go into/ }));
+  expect(why().getByText("Group subtitle")).toBeTruthy();
+  expect(settingBox("false").text).toBe("Off: use_memories is false");
+});
+
+it("shows a green box, with a green value, when a card's setting is on", async () => {
+  view(
+    undefined,
+    mapWithMemories(
+      { key: "use_memories", on: true, byDefault: true },
+      { sub: "38 bytes · sent whole", kind: "sent" },
+    ),
+  );
+  const memories = flow().getByRole("button", { name: /memory_summary\.md/ });
+  expect(memories.textContent).toContain("On: use_memories is true by default · 38 bytes · sent whole");
+  expect(within(memories).getByText("true").className).toContain("text-emerald-700");
+  await click(memories);
+  const shown = settingBox("true");
+  expect(shown.text).toBe("On: use_memories is true by default");
+  expect(shown.box).toContain("bg-emerald-50");
+  expect(shown.value).toContain("text-emerald-700");
+  expect(why().getByText("38 bytes · sent whole")).toBeTruthy();
 });
 
 it("shows what comes back after compaction and links each step to what it sends again", async () => {

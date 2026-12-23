@@ -1233,6 +1233,16 @@ pub enum LoadDetail {
     },
 }
 
+/// The on/off setting that decides whether a source may be sent, such as Codex's `use_memories`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadSetting {
+    pub key: String,
+    pub on: bool,
+    /// No config file sets it, so this is the agent's own default.
+    pub by_default: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoadSource {
@@ -1242,6 +1252,7 @@ pub struct LoadSource {
     pub scope: LoadScope,
     pub kind: LoadSourceKind,
     pub why: String,
+    pub setting: Option<LoadSetting>,
     pub combine: Option<LoadCombineNote>,
     /// Absolute file or folder, when the source exists on disk.
     pub path: Option<String>,

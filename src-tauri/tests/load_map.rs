@@ -455,6 +455,12 @@ fn codex_world_with(config: &str) -> World {
 
 const MEMORIES_ON: &str = "[features]\nmemories = true\n";
 
+/// A card's setting as `(key, on, by_default)`.
+fn card_setting(card: &LoadSource) -> (&str, bool, bool) {
+    let s = card.setting.as_ref().unwrap();
+    (&s.key, s.on, s.by_default)
+}
+
 fn context_resends(map: &LoadMap) -> Vec<&str> {
     let ids = &group(map, "compact.context").resends;
     ids.iter().map(String::as_str).collect()
@@ -473,6 +479,8 @@ fn codex_sends_its_memory_summary_when_memories_are_on() {
     assert_eq!(card.kind, LoadSourceKind::Sent);
     assert_eq!(card.scope, LoadScope::Global);
     assert_eq!(card.sub, "38 bytes · sent whole");
+    // Nothing sets use_memories, and it is on by default.
+    assert_eq!(card_setting(card), ("use_memories", true, true));
     let memory = group(&map, "memory");
     assert_eq!(memory.budget.as_ref().unwrap().limit, 10_000);
     assert_eq!(memory.budget.as_ref().unwrap().parts, [38]);
@@ -497,7 +505,7 @@ fn codex_sends_its_memory_summary_when_memories_are_on() {
 
     // The debug command the notes point to leaves memories out.
     assert!(map.notes[0].contains("leaves out memories"));
-    // Headings only, never the text.
+    // The map itself carries headings only; the panel reads the file when a card is opened.
     let json = serde_json::to_string(&map).unwrap();
     assert!(json.contains("Preferences"));
     assert!(!json.contains("Prefers small commits"));
@@ -525,11 +533,12 @@ fn codex_cuts_the_middle_of_a_long_memory_summary() {
 
 #[test]
 fn codex_says_why_memories_are_not_sent() {
-    let off = |w: &World, sub: &str, why: &str| {
+    let off = |w: &World, switch: (&str, bool, bool), sub: &str, why: &str| {
         let map = w.map(Agent::Codex, &w.repo);
         let card = source(&map, "memory.summary");
         assert_eq!(card.kind, LoadSourceKind::Skipped);
-        assert!(card.sub.contains(sub), "{}", card.sub);
+        assert_eq!(card_setting(card), switch);
+        assert_eq!(card.sub, sub);
         assert!(card.why.contains(why), "{}", card.why);
         assert_eq!(group(&map, "memory").sub, "Nothing to send");
         assert_eq!(after(&map, "memory"), None);
@@ -543,31 +552,45 @@ fn codex_says_why_memories_are_not_sent() {
     // The feature is off by default, whatever is in the folder.
     let w = codex_world(true);
     w.home(summary, "# Saved\n");
-    let map = off(&w, "feature isn’t on", "off by default");
+    let map = off(
+        &w,
+        ("features.memories", false, true),
+        "Off: features.memories is false by default",
+        "off by default",
+    );
     assert_eq!(
         item(&map, EntityKind::Memory, "memory_summary.md").status,
         LoadStatus::Off
     );
     let w = codex_world_with("[features]\nmemories = false\n");
-    off(&w, "feature is off", "~/.codex/config.toml");
+    off(
+        &w,
+        ("features.memories", false, false),
+        "Off: features.memories is false",
+        "~/.codex/config.toml",
+    );
 
     let w = codex_world_with(&format!(
         "{MEMORIES_ON}\n[memories]\nuse_memories = false\n"
     ));
     w.home(summary, "# Saved\n");
-    off(&w, "use_memories is false", "~/.codex/config.toml");
+    let unused = ("use_memories", false, false);
+    let sub = "Off: use_memories is false";
+    off(&w, unused, sub, "~/.codex/config.toml");
 
     // The project's value wins over yours.
     let w = codex_world_with(&format!("{MEMORIES_ON}\n[memories]\nuse_memories = true\n"));
     w.home(summary, "# Saved\n");
     w.repo(".codex/config.toml", "[memories]\nuse_memories = false\n");
-    off(&w, "use_memories is false", "repo/.codex/config.toml");
+    off(&w, unused, sub, "repo/.codex/config.toml");
 
-    // Nothing written yet, or only whitespace.
-    let w = codex_world_with(MEMORIES_ON);
-    off(&w, "no summary yet", "missing or empty");
+    // On, but nothing written yet, or only whitespace.
+    let w = codex_world_with(&format!("{MEMORIES_ON}\n[memories]\nuse_memories = true\n"));
+    let used = ("use_memories", true, false);
+    let sub = "Skipped: no summary yet";
+    off(&w, used, sub, "missing or empty");
     w.home(summary, "\n  \n");
-    off(&w, "no summary yet", "missing or empty");
+    off(&w, used, sub, "missing or empty");
 }
 
 #[test]

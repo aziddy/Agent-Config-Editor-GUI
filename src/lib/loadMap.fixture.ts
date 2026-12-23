@@ -4,7 +4,7 @@ import type { LoadItem, LoadMap, LoadSource } from "./types";
 function source(
   partial: Pick<LoadSource, "id" | "title" | "sub" | "scope" | "kind"> & Partial<LoadSource>,
 ): LoadSource {
-  return { why: `Why ${partial.id}.`, combine: null, path: null, detail: [], ...partial };
+  return { why: `Why ${partial.id}.`, setting: null, combine: null, path: null, detail: [], ...partial };
 }
 
 function item(
