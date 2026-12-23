@@ -444,6 +444,158 @@ fn codex_shows_what_it_sends_again_after_compaction() {
     assert_eq!(after(&map, "hooks"), None);
 }
 
+/// `codex_world` with more tables at the end of the user config.
+fn codex_world_with(config: &str) -> World {
+    let w = codex_world(true);
+    let path = w.homes.codex_home.join("config.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    write(&path, &format!("{text}\n{config}"));
+    w
+}
+
+const MEMORIES_ON: &str = "[features]\nmemories = true\n";
+
+fn context_resends(map: &LoadMap) -> Vec<&str> {
+    let ids = &group(map, "compact.context").resends;
+    ids.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn codex_sends_its_memory_summary_when_memories_are_on() {
+    let w = codex_world_with(MEMORIES_ON);
+    w.home(
+        ".codex/memories/memory_summary.md",
+        "## Preferences\n\nPrefers small commits.\n",
+    );
+    let map = w.map(Agent::Codex, &w.repo);
+
+    let card = source(&map, "memory.summary");
+    assert_eq!(card.kind, LoadSourceKind::Sent);
+    assert_eq!(card.scope, LoadScope::Global);
+    assert_eq!(card.sub, "38 bytes · sent whole");
+    let memory = group(&map, "memory");
+    assert_eq!(memory.budget.as_ref().unwrap().limit, 10_000);
+    assert_eq!(memory.budget.as_ref().unwrap().parts, [38]);
+    assert_eq!(memory.extra, None);
+    assert_eq!(
+        item(&map, EntityKind::Memory, "memory_summary.md").status,
+        LoadStatus::Sent
+    );
+    assert!(map.summary.contains("your memory summary"));
+
+    // Between developer_instructions and the skills list.
+    let order: Vec<&str> = map.bands[0].groups.iter().map(|g| g.id.as_str()).collect();
+    assert_eq!(order, ["roles", "base", "di", "memory", "skills", "perm"]);
+
+    // Compaction reads it again, in the same place.
+    assert_eq!(after(&map, "memory"), Some(LoadAfterRule::Resent));
+    assert_eq!(
+        context_resends(&map),
+        ["di", "memory", "skills", "perm", "docs", "env"]
+    );
+    assert!(group(&map, "compact.context").sub.contains("memories"));
+
+    // The debug command the notes point to leaves memories out.
+    assert!(map.notes[0].contains("leaves out memories"));
+    // Headings only, never the text.
+    let json = serde_json::to_string(&map).unwrap();
+    assert!(json.contains("Preferences"));
+    assert!(!json.contains("Prefers small commits"));
+}
+
+#[test]
+fn codex_cuts_the_middle_of_a_long_memory_summary() {
+    let w = codex_world_with(MEMORIES_ON);
+    let path = ".codex/memories/memory_summary.md";
+    // Codex trims the file before measuring it, so the last newline doesn't count.
+    w.home(path, &format!("{}\n", "a".repeat(10_000)));
+    let map = w.map(Agent::Codex, &w.repo);
+    assert_eq!(group(&map, "memory").extra, None);
+
+    w.home(path, &format!("{}\n", "a".repeat(30_935)));
+    let map = w.map(Agent::Codex, &w.repo);
+    let card = source(&map, "memory.summary");
+    assert_eq!(card.kind, LoadSourceKind::Sent);
+    assert_eq!(card.sub, "30,935 bytes · middle cut out");
+    assert!(card.why.contains("first and last 5,000 bytes"));
+    let memory = group(&map, "memory");
+    assert!(memory.extra.as_ref().unwrap().contains("5,234 tokens"));
+    assert_eq!(memory.budget.as_ref().unwrap().parts, [10_000]);
+}
+
+#[test]
+fn codex_says_why_memories_are_not_sent() {
+    let off = |w: &World, sub: &str, why: &str| {
+        let map = w.map(Agent::Codex, &w.repo);
+        let card = source(&map, "memory.summary");
+        assert_eq!(card.kind, LoadSourceKind::Skipped);
+        assert!(card.sub.contains(sub), "{}", card.sub);
+        assert!(card.why.contains(why), "{}", card.why);
+        assert_eq!(group(&map, "memory").sub, "Nothing to send");
+        assert_eq!(after(&map, "memory"), None);
+        assert!(!context_resends(&map).contains(&"memory"));
+        assert!(!map.summary.contains("memory"));
+        assert!(!map.notes[0].contains("memories"));
+        map
+    };
+    let summary = ".codex/memories/memory_summary.md";
+
+    // The feature is off by default, whatever is in the folder.
+    let w = codex_world(true);
+    w.home(summary, "# Saved\n");
+    let map = off(&w, "feature isn’t on", "off by default");
+    assert_eq!(
+        item(&map, EntityKind::Memory, "memory_summary.md").status,
+        LoadStatus::Off
+    );
+    let w = codex_world_with("[features]\nmemories = false\n");
+    off(&w, "feature is off", "~/.codex/config.toml");
+
+    let w = codex_world_with(&format!(
+        "{MEMORIES_ON}\n[memories]\nuse_memories = false\n"
+    ));
+    w.home(summary, "# Saved\n");
+    off(&w, "use_memories is false", "~/.codex/config.toml");
+
+    // The project's value wins over yours.
+    let w = codex_world_with(&format!("{MEMORIES_ON}\n[memories]\nuse_memories = true\n"));
+    w.home(summary, "# Saved\n");
+    w.repo(".codex/config.toml", "[memories]\nuse_memories = false\n");
+    off(&w, "use_memories is false", "repo/.codex/config.toml");
+
+    // Nothing written yet, or only whitespace.
+    let w = codex_world_with(MEMORIES_ON);
+    off(&w, "no summary yet", "missing or empty");
+    w.home(summary, "\n  \n");
+    off(&w, "no summary yet", "missing or empty");
+}
+
+#[test]
+fn codex_reads_memories_from_the_folder_of_the_active_version() {
+    let folder = |config: &str, v1: bool| {
+        let w = codex_world_with(&format!("{MEMORIES_ON}\n[memories]\n{config}\n"));
+        w.home(".codex/memories_v2/memory_summary.md", "# Two\n");
+        if v1 {
+            w.home(".codex/memories/memory_summary.md", "# One\n");
+        }
+        let map = w.map(Agent::Codex, &w.repo);
+        let path = source(&map, "memory.summary").path.clone();
+        path.map(|p| {
+            let folder = Path::new(&p).parent().unwrap();
+            folder.file_name().unwrap().to_string_lossy().into_owned()
+        })
+    };
+    // Without a version, a home that has a v1 folder stays on it; a fresh one uses v2.
+    assert_eq!(folder("", true).as_deref(), Some("memories"));
+    assert_eq!(folder("", false).as_deref(), Some("memories_v2"));
+    assert_eq!(folder("dual_write = false", false), None);
+    assert_eq!(
+        folder("version = \"v2\"", true).as_deref(),
+        Some("memories_v2")
+    );
+    assert_eq!(folder("version = \"v1\"", false), None);
+}
+
 // ---------------------------------------------------------------------------
 // Claude Code
 // ---------------------------------------------------------------------------

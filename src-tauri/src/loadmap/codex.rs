@@ -11,6 +11,9 @@
 //!   `[projects."<path>"] trust_level = "trusted"` matches the folder, the project root or the
 //!   repository root. AGENTS.md and `.agents/skills` load either way.
 //! - **developer_instructions**: one text value; the closest layer that sets it wins whole.
+//! - **Memories** (checked against 0.179): with `features.memories` on and `memories.use_memories`
+//!   not off, `memory_summary.md` from `~/.codex/memories` (or `memories_v2`) goes in after
+//!   developer_instructions. Past 2,500 tokens Codex keeps both ends and cuts the middle.
 //! - **AGENTS.md**: `~/.codex/AGENTS.override.md` or `AGENTS.md` (first non-empty), then one file
 //!   per folder from the project root down: `AGENTS.override.md`, `AGENTS.md`, then
 //!   `project_doc_fallback_filenames`. Project files stop at `project_doc_max_bytes` (32 KiB).
@@ -83,9 +86,25 @@ impl Cx<'_> {
             .or_else(|| self.user.get(key))
     }
 
+    /// `[table] key` from the closest layer that sets one of `keys`, with that file's label.
+    /// Codex merges tables key by key.
+    fn effective_in(&self, table: &str, keys: &[&str]) -> Option<(&Value, String)> {
+        self.layers
+            .iter()
+            .rev()
+            .filter(|l| l.trusted)
+            .find_map(|l| nested(&l.table, table, keys).map(|v| (v, layer_label(self, l))))
+            .or_else(|| nested(&self.user, table, keys).map(|v| (v, self.user_label.clone())))
+    }
+
     fn on_chain(&self, dir: &Path) -> bool {
         self.chain.iter().any(|d| d == dir)
     }
+}
+
+fn nested<'a>(map: &'a Map<String, Value>, table: &str, keys: &[&str]) -> Option<&'a Value> {
+    let table = map.get(table)?.as_object()?;
+    keys.iter().find_map(|key| table.get(*key))
 }
 
 pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draft {
@@ -164,6 +183,13 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
     let base = base_group(&cx).after(LoadAfterRule::Kept, EVERY_REQUEST);
     let instructions =
         developer_instructions_group(&cx, &mut d).after(LoadAfterRule::Resent, REBUILT);
+    let mut memory = memory_group(&cx, &mut d);
+    if sends(&memory) {
+        memory = memory.after(
+            LoadAfterRule::Resent,
+            "Sent again after compaction. Codex reads memory_summary.md from disk again, so memories saved since the session started can show up.",
+        );
+    }
     let skill_list = skills_group(&cx, &mut out, &mut d).after(LoadAfterRule::Resent, REBUILT);
     let permissions = permissions_group(&cx, &out, &mut d).after(LoadAfterRule::Resent, REBUILT);
     let docs = agents_md_group(&cx, &mut d).after(LoadAfterRule::Resent, REBUILT);
@@ -187,11 +213,12 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
     hook_group.after_compaction = compaction_hooks_after("Codex", &compact_hooks.events);
     let automation_group = automations_group(&cx, &out, &mut d);
 
-    summarize(&cx, &mut d, &instructions, &docs);
+    let memory_sent = sends(&memory);
+    summarize(&cx, &mut d, &instructions, memory_sent, &docs);
     d.bands.push(LoadBand {
         label: "Developer · sent before your first message".to_string(),
         role: LoadRole::Developer,
-        groups: vec![roles, base, instructions, skill_list, permissions],
+        groups: vec![roles, base, instructions, memory, skill_list, permissions],
     });
     d.bands.push(LoadBand {
         label: "User · sent with your first message".to_string(),
@@ -208,8 +235,13 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
     // After the prompt, before what runs around the session.
     let after = compaction_band(&cx, &d.bands, &compact_hooks);
     d.bands.insert(d.bands.len() - 1, after);
-    finish_notes(&cx, &mut d);
+    finish_notes(&cx, &mut d, memory_sent);
     d
+}
+
+/// At least one card of the group reaches the model.
+fn sends(group: &LoadGroup) -> bool {
+    group.sources.iter().any(|s| s.kind == LoadSourceKind::Sent)
 }
 
 // ---------------------------------------------------------------------------
@@ -239,6 +271,15 @@ fn compaction_band(cx: &Cx<'_>, bands: &[LoadBand], hooks: &CompactionHooks) -> 
             .effective("experimental_compact_prompt_file")
             .and_then(Value::as_str)
             .is_some();
+    // Memories are optional, so the step names them only when they are sent.
+    let memory = bands
+        .iter()
+        .flat_map(|b| &b.groups)
+        .any(|g| g.id == "memory" && sends(g));
+    let mut context = vec!["di", "skills", "perm", "docs", "env"];
+    if memory {
+        context.insert(1, "memory");
+    }
     let mut groups = vec![
         group(
             "compact.tools",
@@ -259,11 +300,15 @@ fn compaction_band(cx: &Cx<'_>, bands: &[LoadBand], hooks: &CompactionHooks) -> 
         group(
             "compact.context",
             "Starting context, rebuilt",
-            "read again · instructions, skills, permissions, AGENTS.md, environment",
+            if memory {
+                "read again · instructions, memories, skills, permissions, AGENTS.md, environment"
+            } else {
+                "read again · instructions, skills, permissions, AGENTS.md, environment"
+            },
             "Codex builds the starting context again from the current session and puts it back before your last message, so edits made since the session started can show up.",
             Vec::new(),
         )
-        .resending(&["di", "skills", "perm", "docs", "env"], bands),
+        .resending(&context, bands),
         group(
             "compact.summary",
             "Summary of the rest",
@@ -951,6 +996,178 @@ fn layer_label(cx: &Cx<'_>, layer: &Layer) -> String {
             .clone()
             .unwrap_or_else(|| layer.dot.join("config.toml")),
     )
+}
+
+// ---------------------------------------------------------------------------
+// Memories
+// ---------------------------------------------------------------------------
+
+/// Codex sends this much of memory_summary.md, counting 4 bytes as one token.
+const MEMORY_SUMMARY_TOKENS: usize = 2_500;
+const BYTES_PER_TOKEN: usize = 4;
+
+/// The folder Codex reads memories from. Without a set version, a home that has no v1 folder
+/// starts on v2.
+fn memory_folder(cx: &Cx<'_>) -> PathBuf {
+    let v1 = cx.homes.codex_home.join("memories");
+    let version = cx
+        .effective_in("memories", &["version"])
+        .and_then(|(value, _)| value.as_str());
+    let v2 = match version {
+        Some(version) => version == "v2",
+        None => {
+            let dual_write = cx
+                .effective_in("memories", &["dual_write"])
+                .and_then(|(value, _)| value.as_bool());
+            dual_write != Some(false) && !v1.exists()
+        }
+    };
+    if v2 {
+        cx.homes.codex_home.join("memories_v2")
+    } else {
+        v1
+    }
+}
+
+/// Why Codex sends no memories, as a card subtitle and an explanation. `None` when it may.
+fn memories_off(cx: &Cx<'_>) -> Option<(&'static str, String)> {
+    let kept = "Files already in the memories folder stay there.";
+    match cx.effective_in("features", &["memories", "memory_tool"]) {
+        Some((value, _)) if value.as_bool() == Some(true) => {}
+        Some((_, file)) => {
+            return Some((
+                "Off: the memories feature is off",
+                format!("The memories feature is turned off under [features] in {file}, so Codex neither saves nor sends memories. {kept}"),
+            ))
+        }
+        None => {
+            return Some((
+                "Off: the memories feature isn’t on",
+                format!(
+                    "Codex’s memories feature is off by default. Set memories = true under [features] in {} to turn it on.",
+                    cx.user_label
+                ),
+            ))
+        }
+    }
+    match cx.effective_in("memories", &["use_memories"]) {
+        Some((value, file)) if value.as_bool() == Some(false) => Some((
+            "Off: use_memories is false",
+            format!("use_memories is false under [memories] in {file}, so new chats don’t get memories. {kept}"),
+        )),
+        _ => None,
+    }
+}
+
+fn memory_group(cx: &Cx<'_>, d: &mut Draft) -> LoadGroup {
+    const WHY: &str = "What Codex saved from earlier chats: instructions for using memories, then memory_summary.md. Codex looks in the other memory files only when a task needs them.";
+    let folder = memory_folder(cx);
+    let path = folder.join("memory_summary.md");
+    let text = read(&path);
+    let limit = MEMORY_SUMMARY_TOKENS * BYTES_PER_TOKEN;
+    // Codex trims the file before it measures it.
+    let length = text.as_deref().map_or(0, |t| t.trim().len());
+    let cut_tokens = length.saturating_sub(limit).div_ceil(BYTES_PER_TOKEN);
+
+    let (status, kind, sub, why) = if let Some((sub, why)) = memories_off(cx) {
+        (
+            LoadStatus::Off,
+            LoadSourceKind::Skipped,
+            sub.to_string(),
+            why,
+        )
+    } else if length == 0 {
+        (
+            LoadStatus::Skipped,
+            LoadSourceKind::Skipped,
+            "Skipped: no summary yet".to_string(),
+            "Memories are on, but memory_summary.md is missing or empty, so Codex sends nothing about them. Codex writes it in the background after chats have been idle for a while.".to_string(),
+        )
+    } else {
+        let size = num(length as u64);
+        let rest = if folder.ends_with("memories_v2") {
+            "the past chat summaries"
+        } else {
+            "MEMORY.md and the past chat summaries"
+        };
+        let (sub, part) = if cut_tokens > 0 {
+            let end = num(limit as u64 / 2);
+            (
+                format!("{size} bytes · middle cut out"),
+                format!(
+                    "Codex sends its first and last {end} bytes and cuts the middle, about {} tokens.",
+                    num(cut_tokens as u64)
+                ),
+            )
+        } else {
+            (
+                format!("{size} bytes · sent whole"),
+                "Codex sends all of it.".to_string(),
+            )
+        };
+        (
+            LoadStatus::Sent,
+            LoadSourceKind::Sent,
+            sub,
+            format!("Codex’s summary of your earlier chats, the same in every project. {part} Codex’s instructions for using memories come before it and tell the model how to search {rest} in the same folder."),
+        )
+    };
+
+    let card = match &text {
+        Some(text) => {
+            let label = cx.labels.file(&path);
+            let detail = outline(label.clone(), &path, text, Vec::new());
+            d.item(
+                item(
+                    format!("codex:memory:{}", fsutil::display(&path)),
+                    EntityKind::Memory,
+                    "memory_summary.md",
+                    Some(format!("Codex memories · {} bytes", num(length as u64))),
+                    LoadScope::Global,
+                    status,
+                    why.clone(),
+                    "memory.summary",
+                )
+                .at(&path)
+                .with(detail.clone()),
+            );
+            source("memory.summary", label, sub, LoadScope::Global, kind, why)
+                .at(&path)
+                .with(detail)
+        }
+        None => source(
+            "memory.summary",
+            "Codex memories",
+            sub,
+            LoadScope::Global,
+            kind,
+            why,
+        ),
+    };
+    let mut g = group(
+        "memory",
+        "Memories",
+        if kind == LoadSourceKind::Sent {
+            "developer · memory_summary.md and how to use it"
+        } else {
+            "Nothing to send"
+        },
+        WHY,
+        vec![card],
+    );
+    if kind == LoadSourceKind::Sent {
+        g.budget = Some(LoadBudget {
+            limit: limit as u64,
+            parts: vec![length.min(limit) as u64],
+        });
+        if cut_tokens > 0 {
+            g.extra = Some(format!(
+                "Too long: about {} tokens are cut from the middle.",
+                num(cut_tokens as u64)
+            ));
+        }
+    }
+    g
 }
 
 // ---------------------------------------------------------------------------
@@ -2453,7 +2670,7 @@ fn automations_group(cx: &Cx<'_>, out: &ScanOut, d: &mut Draft) -> Option<LoadGr
 // Summary and notes
 // ---------------------------------------------------------------------------
 
-fn summarize(cx: &Cx<'_>, d: &mut Draft, instructions: &LoadGroup, docs: &LoadGroup) {
+fn summarize(cx: &Cx<'_>, d: &mut Draft, instructions: &LoadGroup, memory: bool, docs: &LoadGroup) {
     let doc_bytes: u64 = d
         .items
         .iter()
@@ -2482,12 +2699,11 @@ fn summarize(cx: &Cx<'_>, d: &mut Draft, instructions: &LoadGroup, docs: &LoadGr
         count(files, "instruction file"),
         num(doc_bytes)
     )];
-    if instructions
-        .sources
-        .iter()
-        .any(|s| s.kind == LoadSourceKind::Sent)
-    {
+    if sends(instructions) {
         parts.push("developer_instructions".to_string());
+    }
+    if memory {
+        parts.push("your memory summary".to_string());
     }
     parts.push(format!("a list of {}", count(listed, "skill")));
     d.summary = format!(
@@ -2497,10 +2713,12 @@ fn summarize(cx: &Cx<'_>, d: &mut Draft, instructions: &LoadGroup, docs: &LoadGr
     );
 }
 
-fn finish_notes(cx: &Cx<'_>, d: &mut Draft) {
-    d.notes.push(
-        "Worked out from the files on disk with the rules of codex-cli 0.178. Run codex debug prompt-input in the start folder to see the exact prompt, including Codex’s built-in text.".to_string(),
-    );
+fn finish_notes(cx: &Cx<'_>, d: &mut Draft, memory: bool) {
+    let mut exact = "Worked out from the files on disk with the rules of codex-cli 0.178. Run codex debug prompt-input in the start folder to see the exact prompt, including Codex’s built-in text.".to_string();
+    if memory {
+        exact.push_str(" That command leaves out memories, which real chats do get.");
+    }
+    d.notes.push(exact);
     d.notes.push(
         "After compaction follows the codex-cli 0.178 source and recorded sessions. What the summary says depends on the conversation, so the map can’t show it in advance.".to_string(),
     );
