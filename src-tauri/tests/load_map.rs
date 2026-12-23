@@ -26,7 +26,7 @@ impl World {
         // macOS temp dirs are reached through a link; use the real path everywhere.
         let home = fs::canonicalize(temp.path()).unwrap();
         let repo = home.join("work").join("repo");
-        fs::create_dir_all(repo.join(".git")).unwrap();
+        write(&repo.join(".git/HEAD"), "ref: refs/heads/main\n");
         Self {
             homes: Homes::for_test(&home),
             _temp: temp,
@@ -453,6 +453,38 @@ fn codex_world_with(config: &str) -> World {
     w
 }
 
+#[test]
+fn codex_notes_name_the_version_the_rules_follow() {
+    let w = codex_world(true);
+    let map = w.map(Agent::Codex, &w.repo);
+    assert!(map.notes[0].contains("rules of codex-cli 0.180.0."));
+    assert!(map.notes[1].contains("the codex-cli 0.180.0 source"));
+}
+
+#[test]
+fn codex_skips_a_git_folder_without_a_head_when_finding_the_project_root() {
+    let w = codex_world(true);
+    let app = w.repo.join("app");
+    let root = |w: &World| w.map(Agent::Codex, &app).project_root;
+    fs::create_dir_all(app.join(".git")).unwrap();
+    assert_eq!(root(&w), w.repo.display().to_string());
+    // The same marker counts when the config names it.
+    let config = w.homes.codex_home.join("config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    write(
+        &config,
+        &format!("project_root_markers = [\".git\"]\n{text}"),
+    );
+    assert_eq!(root(&w), w.repo.display().to_string());
+
+    write(&app.join(".git/HEAD"), "ref: refs/heads/main\n");
+    assert_eq!(root(&w), app.display().to_string());
+    // A worktree has a .git file instead of a folder.
+    fs::remove_dir_all(app.join(".git")).unwrap();
+    write(&app.join(".git"), "gitdir: ../.git/worktrees/app\n");
+    assert_eq!(root(&w), app.display().to_string());
+}
+
 const MEMORIES_ON: &str = "[features]\nmemories = true\n";
 
 /// A card's setting as `(key, on, by_default)`.
@@ -617,6 +649,205 @@ fn codex_reads_memories_from_the_folder_of_the_active_version() {
         Some("memories_v2")
     );
     assert_eq!(folder("version = \"v1\"", false), None);
+}
+
+/// A plugin in Codex's cache with one skill named after it.
+fn cache_plugin(w: &World, id: &str) {
+    let (name, marketplace) = id.split_once('@').unwrap();
+    let base = format!(".codex/plugins/cache/{marketplace}/{name}/1.0.0");
+    w.home(
+        &format!("{base}/.codex-plugin/plugin.json"),
+        &format!("{{\"name\": \"{name}\", \"skills\": \"./skills/\"}}"),
+    );
+    w.home(
+        &format!("{base}/skills/{name}-skill/SKILL.md"),
+        &skill(&format!("{name}-skill")),
+    );
+}
+
+/// Curated plugins in the config, account plugins only in the cache.
+fn plugin_world(auth: Option<&str>, extra_config: &str) -> World {
+    let w = World::new();
+    let ids = [
+        "atlas@openai-curated",
+        "beacon@openai-curated",
+        "sites@openai-bundled",
+        "harbor@team-tools",
+    ];
+    let mut config = extra_config.to_string();
+    for id in ids {
+        cache_plugin(&w, id);
+        config.push_str(&format!("\n[plugins.\"{id}\"]\nenabled = true\n"));
+    }
+    w.home(".codex/config.toml", &config);
+    for id in [
+        "atlas@openai-curated-remote",
+        "sites@openai-curated-remote",
+        "mine@created-by-me-remote",
+    ] {
+        cache_plugin(&w, id);
+    }
+    if let Some(auth) = auth {
+        w.home(".codex/auth.json", auth);
+    }
+    w
+}
+
+const CHATGPT: Option<&str> = Some("{\"auth_mode\": \"chatgpt\", \"OPENAI_API_KEY\": null}");
+
+fn plugin_statuses(map: &LoadMap) -> Vec<(String, LoadStatus)> {
+    let mut found: Vec<_> = map
+        .items
+        .iter()
+        .filter(|i| i.kind == EntityKind::Plugin)
+        .map(|i| (i.name.clone(), i.status))
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+fn listed_skills(map: &LoadMap) -> Vec<String> {
+    let mut names: Vec<String> = map
+        .items
+        .iter()
+        .filter(|i| i.kind == EntityKind::Skill && i.status == LoadStatus::Listed)
+        .map(|i| i.path.clone().unwrap())
+        .filter_map(|path| {
+            path.split_once("/plugins/cache/").map(|(_, rest)| {
+                let parts: Vec<&str> = rest.split('/').collect();
+                format!("{}@{}", parts[1], parts[0])
+            })
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn codex_uses_the_chatgpt_accounts_plugins_instead_of_curated_ones_in_the_config() {
+    let w = plugin_world(CHATGPT, "");
+    let map = w.map(Agent::Codex, &w.repo);
+
+    assert_eq!(
+        plugin_statuses(&map),
+        [
+            ("atlas@openai-curated".to_string(), LoadStatus::Replaced),
+            ("atlas@openai-curated-remote".to_string(), LoadStatus::On),
+            // Not on the account, so nothing takes its place.
+            ("beacon@openai-curated".to_string(), LoadStatus::Skipped),
+            ("harbor@team-tools".to_string(), LoadStatus::On),
+            ("mine@created-by-me-remote".to_string(), LoadStatus::On),
+            ("sites@openai-bundled".to_string(), LoadStatus::Replaced),
+            ("sites@openai-curated-remote".to_string(), LoadStatus::On),
+        ]
+    );
+    assert_eq!(
+        listed_skills(&map),
+        [
+            "atlas@openai-curated-remote",
+            "harbor@team-tools",
+            "mine@created-by-me-remote",
+            "sites@openai-curated-remote",
+        ]
+    );
+    let card = source(&map, "skills.plugins");
+    assert!(
+        card.sub.contains("7 skills · 4 listed · 3 not used"),
+        "{}",
+        card.sub
+    );
+    assert_eq!(source(&map, "perm.account").sub, "3 plugins");
+    assert!(source(&map, "perm.user").sub.contains("4 plugins"));
+    assert!(item(&map, EntityKind::Skill, "beacon-skill")
+        .why
+        .contains("isn’t installed on your account"));
+    assert!(map.notes.iter().any(|n| n.contains("plugin cache")));
+}
+
+#[test]
+fn codex_leaves_out_chatgpt_plugins_for_other_sign_ins() {
+    // An API key, by mode or by the key alone, and no sign-in at all.
+    for auth in [
+        Some("{\"auth_mode\": \"apikey\", \"OPENAI_API_KEY\": \"invented\"}"),
+        Some("{\"OPENAI_API_KEY\": \"invented\"}"),
+        None,
+    ] {
+        let w = plugin_world(auth, "");
+        let map = w.map(Agent::Codex, &w.repo);
+        assert_eq!(
+            listed_skills(&map),
+            ["harbor@team-tools", "sites@openai-bundled"],
+            "{auth:?}"
+        );
+        assert!(!source_ids(&map).contains(&"perm.account".to_string()));
+        assert_eq!(
+            item(&map, EntityKind::Plugin, "atlas@openai-curated").status,
+            LoadStatus::Skipped
+        );
+    }
+}
+
+#[test]
+fn codex_plugin_features_change_which_plugins_load() {
+    // Without the account catalog, the curated plugins in the config load again.
+    let w = plugin_world(CHATGPT, "[features]\nremote_plugin = false\n");
+    assert_eq!(
+        listed_skills(&w.map(Agent::Codex, &w.repo)),
+        [
+            "atlas@openai-curated",
+            "beacon@openai-curated",
+            "harbor@team-tools",
+            "sites@openai-bundled",
+        ]
+    );
+    let w = plugin_world(CHATGPT, "[features]\nplugins = false\n");
+    assert!(listed_skills(&w.map(Agent::Codex, &w.repo)).is_empty());
+}
+
+#[test]
+fn codex_says_when_it_assumes_the_sign_in() {
+    let assumed = |map: &LoadMap| map.notes.iter().any(|n| n.contains("system keychain"));
+    let w = plugin_world(None, "cli_auth_credentials_store = \"keyring\"\n");
+    let map = w.map(Agent::Codex, &w.repo);
+    assert!(assumed(&map));
+    assert!(listed_skills(&map).contains(&"atlas@openai-curated-remote".to_string()));
+
+    let w = plugin_world(CHATGPT, "cli_auth_credentials_store = \"auto\"\n");
+    assert!(!assumed(&w.map(Agent::Codex, &w.repo)));
+}
+
+#[test]
+fn codex_reads_account_plugins_that_declare_nothing_and_prefers_their_apps() {
+    let w = World::new();
+    w.home(".codex/auth.json", CHATGPT.unwrap());
+    let base = ".codex/plugins/cache/openai-curated-remote/lantern/2.0.0";
+    w.home(
+        &format!("{base}/plugin.json"),
+        "{\"$schema\": \"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json\", \"name\": \"lantern\"}",
+    );
+    w.home(&format!("{base}/skills/glow/SKILL.md"), &skill("glow"));
+    w.home(
+        &format!("{base}/mcp.json"),
+        "{\"mcpServers\": {\"lantern\": {\"url\": \"https://example.com/mcp\"}, \"wick\": {\"url\": \"https://example.com/wick\"}}}",
+    );
+    w.home(
+        &format!("{base}/.app.json"),
+        "{\"apps\": {\"lantern\": {\"id\": \"invented\"}}}",
+    );
+    let map = w.map(Agent::Codex, &w.repo);
+    assert_eq!(
+        item(&map, EntityKind::Skill, "glow").status,
+        LoadStatus::Listed
+    );
+    // The account's app of the same name takes the server's place.
+    assert_eq!(
+        item(&map, EntityKind::McpServer, "lantern").status,
+        LoadStatus::Replaced
+    );
+    assert_eq!(
+        item(&map, EntityKind::McpServer, "wick").status,
+        LoadStatus::On
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -1,9 +1,10 @@
-//! Codex load map, following codex-cli 0.178.
+//! Codex load map, following codex-cli 0.180.0 ([`CODEX_VERSION`]).
 //!
 //! Rules reproduced here:
 //!
 //! - **Project root**: the nearest folder at or above the start folder that holds one of
-//!   `project_root_markers` (default `.git`); the start folder itself when there is none.
+//!   `project_root_markers` (default `.git`); the start folder itself when there is none. A `.git`
+//!   folder without a `HEAD` file doesn't count.
 //! - **Config layers**: `~/.codex/config.toml`, then `.codex/config.toml` in every folder from the
 //!   project root down to the start folder. Closer layers win. Scalars and arrays replace, tables
 //!   merge, same-name MCP servers merge key by key.
@@ -11,7 +12,7 @@
 //!   `[projects."<path>"] trust_level = "trusted"` matches the folder, the project root or the
 //!   repository root. AGENTS.md and `.agents/skills` load either way.
 //! - **developer_instructions**: one text value; the closest layer that sets it wins whole.
-//! - **Memories** (checked against 0.179): with `features.memories` on and `memories.use_memories`
+//! - **Memories**: with `features.memories` on and `memories.use_memories`
 //!   not off, `memory_summary.md` from `~/.codex/memories` (or `memories_v2`) goes in after
 //!   developer_instructions. Past 2,500 tokens Codex keeps both ends and cuts the middle.
 //! - **AGENTS.md**: `~/.codex/AGENTS.override.md` or `AGENTS.md` (first non-empty), then one file
@@ -20,12 +21,18 @@
 //! - **Skills**: `~/.codex/skills` (with `.system`), `~/.agents/skills`, plugin skills, and
 //!   `.agents/skills` in every folder from the start folder up to the project root. Only the user
 //!   config's `[[skills.config]]` turns skills off. `allow_implicit_invocation = false` keeps a
-//!   skill out of the list while `$name` still runs it.
+//!   skill out of the list while `$name` still runs it. Not reproduced: OpenAI's `review-agent`
+//!   plugin replaces the built-in skill of that name, so the map counts both.
+//! - **Plugins**: `[plugins]` in the user config, plus the plugins installed on the user's ChatGPT
+//!   account. Which of OpenAI's plugins load depends on the sign-in: see [`plugin_rules`].
 //! - **Subagent roles**: `~/.codex/agents/*.toml`, `.codex/agents/*.toml` of trusted layers and
 //!   three built-in roles. The closest role wins a name clash.
 
+mod plugin_rules;
+
+use self::plugin_rules::{is_account_plugin, PluginRules};
 use super::{
-    chain, compaction_hooks, compaction_hooks_after, count, group, index_project, is_live, item,
+    chain, compaction_hooks, compaction_hooks_after, count, group, index_project, item,
     keys_detail, name_list, num, outline, read, same_path, source, text_detail, CompactionHooks,
     Draft, Labels,
 };
@@ -45,6 +52,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The Codex release whose source these rules were checked against.
+const CODEX_VERSION: &str = "0.180.0";
 const BUILT_IN_ROLES: [&str; 3] = ["default", "explorer", "worker"];
 const DEFAULT_DOC_BUDGET: u64 = 32 * 1024;
 /// Codex scans skill roots six folders deep.
@@ -179,6 +188,7 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
         root,
     };
     d.trusted = cx.trusted;
+    let plugin_rules = PluginRules::resolve(&cx, settings, &mut out);
 
     let roles = roles_group(&cx, &mut out, &mut d).after(LoadAfterRule::Kept, EVERY_REQUEST);
     let base = base_group(&cx).after(LoadAfterRule::Kept, EVERY_REQUEST);
@@ -191,8 +201,10 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
             "Sent again after compaction. Codex reads memory_summary.md from disk again, so memories saved since the session started can show up.",
         );
     }
-    let skill_list = skills_group(&cx, &mut out, &mut d).after(LoadAfterRule::Resent, REBUILT);
-    let permissions = permissions_group(&cx, &out, &mut d).after(LoadAfterRule::Resent, REBUILT);
+    let skill_list =
+        skills_group(&cx, &plugin_rules, &mut out, &mut d).after(LoadAfterRule::Resent, REBUILT);
+    let permissions =
+        permissions_group(&cx, &plugin_rules, &out, &mut d).after(LoadAfterRule::Resent, REBUILT);
     let docs = agents_md_group(&cx, &mut d).after(LoadAfterRule::Resent, REBUILT);
     let environment = group(
         "env",
@@ -236,7 +248,7 @@ pub(crate) fn build(homes: &Homes, settings: &AppSettings, start: &Path) -> Draf
     // After the prompt, before what runs around the session.
     let after = compaction_band(&cx, &d.bands, &compact_hooks);
     d.bands.insert(d.bands.len() - 1, after);
-    finish_notes(&cx, &mut d, memory_sent);
+    finish_notes(&cx, &mut d, memory_sent, &plugin_rules);
     d
 }
 
@@ -318,7 +330,7 @@ fn compaction_band(cx: &Cx<'_>, bands: &[LoadBand], hooks: &CompactionHooks) -> 
             } else {
                 "from the session · written with Codex’s built-in prompt"
             },
-            "The model summarizes everything that isn’t kept, using the compaction prompt, and Codex marks the result as a summary from an earlier model. Codex compacts when the conversation reaches the auto-compaction limit, or when you run /compact.",
+            "The model summarizes everything that isn’t kept, using the compaction prompt, and Codex marks the result as a summary from an earlier model. Codex compacts when the conversation, counting the message you’re sending, reaches the auto-compaction limit, or when you run /compact.",
             vec![compaction_settings(cx)],
         )
         .session_only(),
@@ -444,7 +456,13 @@ fn project_root(start: &Path, user: &Map<String, Value>) -> PathBuf {
     };
     start
         .ancestors()
-        .find(|dir| markers.iter().any(|m| dir.join(m).exists()))
+        .find(|dir| {
+            markers.iter().any(|m| {
+                let marker = dir.join(m);
+                // Codex skips a `.git` folder that isn't a repository. Worktrees have a `.git` file.
+                marker.exists() && (m != ".git" || !marker.is_dir() || marker.join("HEAD").exists())
+            })
+        })
         .unwrap_or(start)
         .to_path_buf()
 }
@@ -1193,6 +1211,8 @@ struct SkillTally {
     listed: usize,
     by_name: usize,
     off: usize,
+    /// Codex passes over the plugin they come with.
+    unused: usize,
 }
 
 impl SkillTally {
@@ -1201,6 +1221,7 @@ impl SkillTally {
         match status {
             LoadStatus::Listed => self.listed += 1,
             LoadStatus::ByName => self.by_name += 1,
+            LoadStatus::Replaced | LoadStatus::Skipped => self.unused += 1,
             _ => self.off += 1,
         }
     }
@@ -1216,6 +1237,9 @@ impl SkillTally {
         if self.off > 0 {
             parts.push(format!("{} off", num(self.off as u64)));
         }
+        if self.unused > 0 {
+            parts.push(format!("{} not used", num(self.unused as u64)));
+        }
         parts.join(" · ")
     }
 
@@ -1228,13 +1252,10 @@ impl SkillTally {
     }
 }
 
-fn skill_status(skill: &Skill, plugin_on: &HashMap<String, bool>) -> (LoadStatus, String) {
+fn skill_status(skill: &Skill, plugins: &PluginRules) -> (LoadStatus, String) {
     if let Scope::Plugin { plugin_id } = &skill.scope {
-        if !plugin_on.get(plugin_id).copied().unwrap_or(false) {
-            return (
-                LoadStatus::Off,
-                format!("Its plugin, {plugin_id}, is turned off or not installed."),
-            );
+        if let Some(blocked) = plugins.skill_blocked(plugin_id) {
+            return blocked;
         }
     }
     if skill.enabled.enabled == Some(false) {
@@ -1267,13 +1288,8 @@ fn skill_status(skill: &Skill, plugin_on: &HashMap<String, bool>) -> (LoadStatus
     )
 }
 
-fn skills_group(cx: &Cx<'_>, out: &mut ScanOut, d: &mut Draft) -> LoadGroup {
+fn skills_group(cx: &Cx<'_>, plugins: &PluginRules, out: &mut ScanOut, d: &mut Draft) -> LoadGroup {
     const COMBINED: &str = "All skill folders are listed together, even same-name copies. Turning a skill off by name in your config hides every copy; by path, only that copy.";
-    let plugin_on: HashMap<String, bool> = out
-        .plugins
-        .iter()
-        .map(|p| (p.id.clone(), p.installed && p.enabled.enabled == Some(true)))
-        .collect();
     let global: Vec<Skill> = out
         .skills
         .drain(..)
@@ -1292,7 +1308,7 @@ fn skills_group(cx: &Cx<'_>, out: &mut ScanOut, d: &mut Draft) -> LoadGroup {
             _ if skill.is_shared => ("skills.shared", LoadScope::Global),
             _ => ("skills.codex", LoadScope::Global),
         };
-        let (status, why) = skill_status(skill, &plugin_on);
+        let (status, why) = skill_status(skill, plugins);
         tallies.entry(source_id).or_default().add(status);
         d.item(
             item(
@@ -1332,7 +1348,7 @@ fn skills_group(cx: &Cx<'_>, out: &mut ScanOut, d: &mut Draft) -> LoadGroup {
             else {
                 continue;
             };
-            let (status, why) = skill_status(&skill, &plugin_on);
+            let (status, why) = skill_status(&skill, plugins);
             tally.add(status);
             d.item(
                 item(
@@ -1390,7 +1406,7 @@ fn skills_group(cx: &Cx<'_>, out: &mut ScanOut, d: &mut Draft) -> LoadGroup {
             "Plugin skills".to_string(),
             cx.homes.codex_home.join("plugins"),
             LoadScope::Global,
-            "Skills that come with your installed plugins. They follow the plugin’s on/off switch in your config.",
+            "Skills that come with your plugins: those in your config, and those installed on your ChatGPT account.",
         ),
         (
             "skills.system",
@@ -1586,7 +1602,12 @@ fn mcp_defs(table: &Map<String, Value>) -> impl Iterator<Item = (&str, &Map<Stri
         })
 }
 
-fn permissions_group(cx: &Cx<'_>, out: &ScanOut, d: &mut Draft) -> LoadGroup {
+fn permissions_group(
+    cx: &Cx<'_>,
+    plugins: &PluginRules,
+    out: &ScanOut,
+    d: &mut Draft,
+) -> LoadGroup {
     let mut defs: Vec<McpDef<'_>> = mcp_defs(&cx.user)
         .map(|(name, fields)| McpDef {
             name,
@@ -1699,56 +1720,41 @@ fn permissions_group(cx: &Cx<'_>, out: &ScanOut, d: &mut Draft) -> LoadGroup {
         d.item(entry);
     }
 
-    let plugin_on: HashMap<&str, bool> = out
-        .plugins
-        .iter()
-        .map(|p| {
-            (
-                p.id.as_str(),
-                p.installed && p.enabled.enabled == Some(true),
-            )
-        })
-        .collect();
+    let mut account_plugins = 0usize;
     for plugin in &out.plugins {
-        let (status, why) = if !plugin.installed {
-            (
-                LoadStatus::NotInstalled,
-                "Listed under [plugins] in your config, but its files aren’t in the plugin cache.",
-            )
-        } else if plugin.enabled.enabled == Some(true) {
-            (
-                LoadStatus::On,
-                "Turned on under [plugins] in your config. Its skills and MCP servers load in every project.",
-            )
-        } else {
-            (
-                LoadStatus::Off,
-                "Turned off under [plugins] in your config, so its skills and MCP servers don’t load.",
-            )
+        let Some(load) = plugins.get(&plugin.id) else {
+            continue;
         };
-        d.item(
-            item(
-                format!("codex:plugin:{}", plugin.id),
-                EntityKind::Plugin,
-                plugin.id.clone(),
-                plugin.description.clone(),
-                LoadScope::Global,
-                status,
-                why,
-                "perm.user",
-            )
-            .at(&cx.config.path)
-            .entity(&plugin.id),
+        let account = is_account_plugin(plugin) && load.on();
+        let entry = item(
+            format!("codex:plugin:{}", plugin.id),
+            EntityKind::Plugin,
+            plugin.id.clone(),
+            plugin.description.clone(),
+            LoadScope::Global,
+            load.status,
+            load.why.clone(),
+            if account { "perm.account" } else { "perm.user" },
         );
+        d.item(match &plugin.install_path {
+            Some(path) if account => {
+                account_plugins += 1;
+                entry.at_str(path)
+            }
+            _ => entry.at(&cx.config.path).entity(&plugin.id),
+        });
     }
     let mut plugin_servers_on = 0usize;
     for server in out.mcp_servers.iter().filter(|s| s.from_plugin.is_some()) {
         let plugin = server.from_plugin.as_deref().unwrap_or_default();
-        let on = plugin_on.get(plugin).copied().unwrap_or(false)
-            && server.enabled.enabled != Some(false);
-        if on {
+        let (status, why) = plugins.server(plugin, server);
+        if status == LoadStatus::On {
             plugin_servers_on += 1;
         }
+        let account = out
+            .plugins
+            .iter()
+            .any(|p| p.id == plugin && is_account_plugin(p));
         d.item(
             item(
                 server.id.clone(),
@@ -1756,13 +1762,13 @@ fn permissions_group(cx: &Cx<'_>, out: &ScanOut, d: &mut Draft) -> LoadGroup {
                 server.name.clone(),
                 Some(format!("From plugin {plugin}")),
                 LoadScope::Global,
-                if on { LoadStatus::On } else { LoadStatus::Off },
-                if on {
-                    format!("Comes with the {plugin} plugin, which is on.")
+                status,
+                why,
+                if account && account_plugins > 0 {
+                    "perm.account"
                 } else {
-                    format!("Comes with the {plugin} plugin, which is off or not installed.")
+                    "perm.user"
                 },
-                "perm.user",
             )
             .at_str(&server.origin.file)
             .entity(&server.id),
@@ -1787,8 +1793,9 @@ fn permissions_group(cx: &Cx<'_>, out: &ScanOut, d: &mut Draft) -> LoadGroup {
         user_parts.push("sandbox".to_string());
     }
     user_parts.push(count(user_servers, "MCP server"));
-    if !out.plugins.is_empty() {
-        user_parts.push(count(out.plugins.len(), "plugin"));
+    let config_plugins = out.plugins.len() - account_plugins;
+    if config_plugins > 0 {
+        user_parts.push(count(config_plugins, "plugin"));
     }
     sources.push(if cx.config.doc.is_some() {
         source(
@@ -1815,6 +1822,19 @@ fn permissions_group(cx: &Cx<'_>, out: &ScanOut, d: &mut Draft) -> LoadGroup {
             "Codex uses its defaults when there is no user config.",
         )
     });
+    if account_plugins > 0 {
+        sources.push(
+            source(
+                "perm.account",
+                "ChatGPT account plugins",
+                count(account_plugins, "plugin"),
+                LoadScope::Global,
+                LoadSourceKind::Sent,
+                "Plugins installed on your ChatGPT account. While you’re signed in with ChatGPT, Codex downloads them and loads them in every project, without an entry in your config.",
+            )
+            .at(&cx.homes.codex_home.join("plugins").join("cache")),
+        );
+    }
 
     for (i, layer) in cx.layers.iter().enumerate() {
         let Some(path) = &layer.config else {
@@ -2726,27 +2746,40 @@ fn summarize(cx: &Cx<'_>, d: &mut Draft, instructions: &LoadGroup, memory: bool,
     );
 }
 
-fn finish_notes(cx: &Cx<'_>, d: &mut Draft, memory: bool) {
-    let mut exact = "Worked out from the files on disk with the rules of codex-cli 0.178. Run codex debug prompt-input in the start folder to see the exact prompt, including Codex’s built-in text.".to_string();
-    if memory {
-        exact.push_str(" That command leaves out memories, which real chats do get.");
+fn finish_notes(cx: &Cx<'_>, d: &mut Draft, memory: bool, plugins: &PluginRules) {
+    let mut exact = format!("Worked out from the files on disk with the rules of codex-cli {CODEX_VERSION}. Run codex debug prompt-input in the start folder to see the exact prompt, including Codex’s built-in text.");
+    let account = d
+        .items
+        .iter()
+        .any(|i| i.source_id.as_deref() == Some("perm.account"));
+    let left_out = match (memory, account) {
+        (true, true) => Some("memories and the plugins on your ChatGPT account"),
+        (true, false) => Some("memories"),
+        (false, true) => Some("the plugins on your ChatGPT account"),
+        (false, false) => None,
+    };
+    if let Some(left_out) = left_out {
+        exact.push_str(&format!(
+            " That command leaves out {left_out}, which real chats do get."
+        ));
     }
     d.notes.push(exact);
-    d.notes.push(
-        "After compaction follows the codex-cli 0.178 source and recorded sessions. What the summary says depends on the conversation, so the map can’t show it in advance.".to_string(),
-    );
+    d.notes.push(format!(
+        "After compaction follows the codex-cli {CODEX_VERSION} source and recorded sessions. What the summary says depends on the conversation, so the map can’t show it in advance."
+    ));
     if let Some(profile) = cx.user.get("profile").and_then(Value::as_str) {
         d.notes.push(format!(
             "Your config selects the profile {profile}. Keys that profile sets override the top-level ones; this map reads the top-level keys."
         ));
     }
-    if d.items.iter().any(|i| {
-        i.kind == EntityKind::Skill
-            && i.source_id.as_deref() == Some("skills.plugins")
-            && is_live(i.status)
-    }) {
+    if account {
         d.notes.push(
-            "Skills from some plugin marketplaces can be missing from Codex’s list even when the plugin is on. This map counts every skill of a plugin that is on.".to_string(),
+            "Plugins on your ChatGPT account come from Codex’s plugin cache. The cache doesn’t say if one is turned off in your account, so this map counts them all as on.".to_string(),
+        );
+    }
+    if plugins.assumed_chatgpt {
+        d.notes.push(
+            "Your config keeps the Codex sign-in in the system keychain, which this app doesn’t read. This map assumes you’re signed in with ChatGPT, which decides which of OpenAI’s plugins load.".to_string(),
         );
     }
     if d.index.truncated {

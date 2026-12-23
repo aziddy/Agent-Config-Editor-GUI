@@ -34,7 +34,7 @@ from pathlib import Path
 
 MARKER = ".ace-demo-home"
 DEFAULT_OUT = "/private/tmp/ace-demo-home" if sys.platform == "darwin" else "/tmp/ace-demo-home"
-CLI_VERSION = "0.179.0"
+CLI_VERSION = "0.180.0"
 
 rng = random.Random(20261218)
 
@@ -405,7 +405,7 @@ def make_projects(home: Path) -> list[Path]:
     for i, name in enumerate(chosen):
         folder = "code" if i < 90 else ("clients" if i < 115 else "sandbox")
         root = home / folder / name
-        (root / ".git").mkdir(parents=True, exist_ok=True)
+        write(root / ".git" / "HEAD", "ref: refs/heads/main\n")
         write(root / "README.md", f"# {name}\n\nInvented project for screenshots.\n")
         if i > 0 and rng.random() < 0.6:
             write(root / "AGENTS.md", markdown_doc(name, 3, 4))

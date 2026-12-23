@@ -2,10 +2,10 @@ import { settingValue } from "./codexSettings";
 import type { CodexSettings, JsonMap } from "./types";
 
 // Display-only snapshot. Never add these values to the editable config.
-// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/models-manager/models.json
-// The 0.178 and 0.179 bundled model catalogs are identical. A provider can
+// https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/models-manager/models.json
+// The bundled model catalog hasn't changed since 0.178. A provider can
 // advertise different limits and a signed-in account can have a different list.
-export const CODEX_DEFAULTS_VERSION = "0.178.0–0.179.0";
+export const CODEX_DEFAULTS_VERSION = "0.180.0";
 const efforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
 const astra = { context: 272_000, max: 872_000, effort: "low", efforts, agents: 3 };
 const sol = { ...astra, context: 500_000 };
@@ -35,6 +35,9 @@ const catalog = new Map<string, ModelDefaults>([
   ["gpt-daybreak-red-latest", { ...medium, hidden: true, context: 372_000, max: 372_000, verbosity: "high" }],
   ["codex-auto-review", { ...medium, hidden: true, agents: 6 }],
 ]);
+
+/** Addresses that Codex treats as OpenAI's own service. */
+const OPENAI_URL = /^https:\/\/(?:[\w-]+\.)?(?:api\.openai\.com|chatgpt\.com)(?::443)?(?:\/|$)/i;
 
 const modelSuggestions = [...catalog].filter(([, model]) => !model.hidden).map(([id]) => id);
 
@@ -87,6 +90,23 @@ export function codexDefaults(
     if (enabled("web_search_request")) return "live";
     return enabled("web_search_indexed_default") ? "indexed" : "cached";
   };
+  // See core/src/config/mod.rs, use_guardian. Codex 0.180 reviews automatically when nothing is set,
+  // but only on OpenAI's own service and in a workspace-write sandbox.
+  const reviewer = () => {
+    const policy = values.approval_policy;
+    const url = values.openai_base_url;
+    if (
+      (typeof provider === "string" && provider !== "openai") ||
+      (typeof url === "string" && !OPENAI_URL.test(url)) ||
+      (typeof policy === "string" && policy !== "on-request" && policy !== "on-failure") ||
+      settingValue(values, ["features", "guardian_approval"]) === false
+    )
+      return "user";
+    if (customPermissions) return "Profile dependent";
+    const sandbox = values.default_permissions ?? values.sandbox_mode;
+    if (sandbox === undefined) return "Depends on project trust";
+    return sandbox === ":workspace" || sandbox === "workspace-write" ? "auto_review" : "user";
+  };
   const freshMemories =
     enabled("memories") &&
     source?.legacyMemoryStoreAbsent &&
@@ -109,6 +129,7 @@ export function codexDefaults(
     skills: context ? Math.max(1, Math.floor(context * 0.02)) : "2% of context",
     output: model ? 10_000 : "Model limit",
     webSearch: webSearch(),
+    reviewer: reviewer(),
     subagents: customAgents
       ? "Agent configuration"
       : enabled("multi_agent_v2")

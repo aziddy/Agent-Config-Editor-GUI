@@ -205,7 +205,7 @@ it("shows the expanded cards and unset options without writing defaults", async 
   expect(screen.getByRole("button", { name: "Codex Config" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Codex Settings" }).getAttribute("aria-current")).toBe("page");
   expect(screen.getByRole("textbox", { name: "Search Codex settings" })).toBeTruthy();
-  expect(screen.getByText(/CLI defaults · 0.178.0–0.179.0/)).toBeTruthy();
+  expect(screen.getByText(/CLI defaults · 0\.180\.0$/)).toBeTruthy();
   expect(saveButton().disabled).toBe(true);
   expect((screen.getByRole("combobox", { name: "Persisted goals" }) as HTMLSelectElement).value).toBe("");
   expect((screen.getByRole("textbox", { name: "Concurrent subagents" }) as HTMLInputElement).value).toBe("");

@@ -1,5 +1,5 @@
 //! On-demand view of Codex's memory jobs. See codex-rs/state/src/runtime/memories.rs
-//! (0.179.0). Jobs are overwritten on the next attempt, not appended to a log.
+//! (0.180.0). Jobs are overwritten on the next attempt, not appended to a log.
 
 use super::consolidations::Consolidations;
 use super::history_db::{columns, databases_in, db_error, open_read_only};

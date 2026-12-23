@@ -73,6 +73,35 @@ it("explains profile, legacy, provider and memory-dependent defaults", () => {
   expect(codexDefaults({}, fresh).memoryVersion).toBe("v1");
 });
 
+it("follows Codex in picking who reviews approvals when nothing is set", () => {
+  const reviewer = (values: JsonMap) => codexDefaults(values).reviewer;
+  const workspace = { sandbox_mode: "workspace-write" };
+  // Without a sandbox setting, trusted projects get workspace-write and others read-only.
+  expect(reviewer({})).toBe("Depends on project trust");
+  expect(reviewer(workspace)).toBe("auto_review");
+  expect(reviewer({ default_permissions: ":workspace" })).toBe("auto_review");
+  expect(reviewer({ default_permissions: "custom" })).toBe("Profile dependent");
+  const asksYou: JsonMap[] = [
+    { sandbox_mode: "read-only" },
+    { sandbox_mode: "danger-full-access" },
+    { default_permissions: ":read-only" },
+    { approval_policy: "never" },
+    { ...workspace, approval_policy: "never" },
+    { ...workspace, model_provider: "example-provider" },
+    { ...workspace, openai_base_url: "https://proxy.example.com/v1" },
+    { ...workspace, openai_base_url: "https://api.openai.com.example.com/v1" },
+    { ...workspace, features: { guardian_approval: false } },
+  ];
+  for (const values of asksYou) expect(reviewer(values)).toBe("user");
+  const automatic: JsonMap[] = [
+    { approval_policy: "on-request" },
+    { approval_policy: { granular: { sandbox_approval: true } } },
+    { model_provider: "openai" },
+    { openai_base_url: "https://eu.api.openai.com/v1" },
+  ];
+  for (const values of automatic) expect(reviewer({ ...workspace, ...values })).toBe("auto_review");
+});
+
 it("gives every suggested setting a unique path and a nonempty default", () => {
   expect(new Set(ALL_FIELDS.map((f) => f.path.join("."))).size).toBe(ALL_FIELDS.length);
   const hints = Object.fromEntries(

@@ -1,10 +1,15 @@
 //! Codex plugins: one [`Plugin`] per `[plugins."name@marketplace"]` entry in `config.toml`,
 //! resolved against `<codex_home>/plugins/cache/<marketplace>/<name>/<version>/`.
 //!
-//! The version directory holds `.codex-plugin/plugin.json` (`skills`, `mcpServers`, optional
-//! `commands` paths), a `.mcp.json` (observed **with** a `mcpServers` wrapper, but both shapes are
-//! probed), `skills/<n>/SKILL.md` and `commands/*.md`. Several version dirs may coexist; the newest
-//! by mtime is live and the rest are `stale_dirs`. Symlinks such as `latest` are ignored.
+//! The version directory holds a manifest (`.codex-plugin/plugin.json`, or a root `plugin.json` in
+//! the Agent Plugins format) with `skills`, `mcpServers` and optional `commands` paths, a
+//! `.mcp.json` (observed **with** a `mcpServers` wrapper, but both shapes are probed),
+//! `skills/<n>/SKILL.md` and `commands/*.md`. What the manifest leaves out is looked for in those
+//! usual places. Several version dirs may coexist; the newest by mtime is live and the rest are
+//! `stale_dirs`. Symlinks such as `latest` are ignored.
+//!
+//! Plugins installed on a ChatGPT account have no config entry. Codex downloads them into the same
+//! cache under [`ACCOUNT_MARKETPLACES`]; [`scan_account`] reads those.
 
 use super::config_toml::{self, CodexConfig, McpSource};
 use super::skills;
@@ -20,12 +25,75 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// OpenAI's own marketplace, as installed on the user's ChatGPT account.
+pub const ACCOUNT_CURATED_MARKETPLACE: &str = "openai-curated-remote";
+/// Cache folders Codex keeps in step with the plugins installed on the user's ChatGPT account.
+pub const ACCOUNT_MARKETPLACES: [&str; 6] = [
+    ACCOUNT_CURATED_MARKETPLACE,
+    "created-by-me-remote",
+    "workspace-directory",
+    "workspace-shared-with-me",
+    "workspace-shared-with-me-private",
+    "workspace-shared-with-me-unlisted",
+];
+const AGENT_PLUGIN_SCHEMA_PREFIX: &str = "https://agent-plugins.org/schemas/";
+const MANIFEST_PATHS: [&str; 3] = [
+    ".codex-plugin/plugin.json",
+    ".claude-plugin/plugin.json",
+    ".cursor-plugin/plugin.json",
+];
+
 pub fn scan(ctx: &ScanCtx<'_>, config: &CodexConfig, out: &mut ScanOut) {
     let cache_root = ctx.homes.codex_home.join("plugins").join("cache");
     for (id, enabled) in &config.plugins {
         let plugin = read_plugin(config, &cache_root, id, *enabled, out);
         out.plugins.push(plugin);
     }
+}
+
+/// Add the plugins installed on the user's ChatGPT account, from Codex's plugin cache. Codex removes
+/// a plugin from the cache once it is uninstalled. Plugins `scan` already read are left alone.
+pub fn scan_account(ctx: &ScanCtx<'_>, config: &CodexConfig, out: &mut ScanOut) {
+    let cache_root = ctx.homes.codex_home.join("plugins").join("cache");
+    for marketplace in ACCOUNT_MARKETPLACES {
+        let Ok(entries) = fs::read_dir(cache_root.join(marketplace)) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        for name in names {
+            let id = format!("{name}@{marketplace}");
+            if out.plugins.iter().any(|p| p.id == id) {
+                continue;
+            }
+            let mut plugin = read_plugin(config, &cache_root, &id, true, out);
+            if plugin.installed {
+                plugin.enabled = EnabledState::fixed(
+                    true,
+                    Some("Installed on your ChatGPT account.".to_string()),
+                );
+                out.plugins.push(plugin);
+            }
+        }
+    }
+}
+
+/// Names of the apps a plugin connects to through the user's ChatGPT account (`.app.json`).
+pub fn app_names(install_path: &Path) -> Vec<String> {
+    read_text_opt(&install_path.join(".app.json"))
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|root| {
+            root.get("apps")
+                .and_then(Value::as_object)
+                .map(|apps| apps.keys().cloned().collect())
+        })
+        .unwrap_or_default()
 }
 
 /// Split `name@marketplace` at the last `@`. No `@` → marketplace is empty.
@@ -80,7 +148,7 @@ fn read_plugin(
     let Some((live_dir, _)) = live else {
         return plugin;
     };
-    let Some(manifest) = read_manifest(&live_dir, out) else {
+    let Some((manifest, default_mcp)) = read_manifest(&live_dir, out) else {
         return plugin;
     };
 
@@ -108,9 +176,7 @@ fn read_plugin(
         plugin_id: id.to_string(),
     };
 
-    // Skills: only the declared directory (Codex loads nothing undeclared).
-    if let Some(rel) = manifest.get("skills").and_then(Value::as_str) {
-        let skills_dir = resolve_rel(&live_dir, rel);
+    for skills_dir in skill_dirs(&live_dir, &manifest) {
         for skill_md in skills::find_skill_files(&skills_dir, 2) {
             if let Some(skill) = skills::read_skill(
                 config,
@@ -125,8 +191,12 @@ fn read_plugin(
         }
     }
 
-    // MCP servers from the declared .mcp.json.
-    if let Some(rel) = manifest.get("mcpServers").and_then(Value::as_str) {
+    // MCP servers from the declared file, else the usual one. An inline object isn't read.
+    let mcp_file = match manifest.get("mcpServers") {
+        Some(declared) => declared.as_str(),
+        None => Some(default_mcp),
+    };
+    if let Some(rel) = mcp_file {
         let mcp_path = resolve_rel(&live_dir, rel);
         for server in read_plugin_mcp(&mcp_path, id, enabled, &scope, &toggle, out) {
             plugin.contributions.mcp_servers.push(server.id.clone());
@@ -171,8 +241,47 @@ fn version_dirs(plugin_dir: &Path) -> Vec<(PathBuf, SystemTime)> {
     dirs
 }
 
-fn read_manifest(live_dir: &Path, out: &mut ScanOut) -> Option<Map<String, Value>> {
-    let path = live_dir.join(".codex-plugin").join("plugin.json");
+/// Skill folders the manifest declares (one path or a list), else `skills/`.
+fn skill_dirs(live_dir: &Path, manifest: &Map<String, Value>) -> Vec<PathBuf> {
+    let declared: Vec<&str> = match manifest.get("skills") {
+        Some(Value::String(path)) => vec![path],
+        Some(Value::Array(paths)) => paths.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    };
+    let mut dirs: Vec<PathBuf> = if declared.is_empty() {
+        vec![live_dir.join("skills")]
+    } else {
+        declared
+            .into_iter()
+            .map(|rel| resolve_rel(live_dir, rel))
+            .collect()
+    };
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
+/// The plugin's manifest, and the MCP file its format uses when the manifest names none.
+/// A root `plugin.json` counts only when it declares the Agent Plugins schema.
+fn read_manifest(live_dir: &Path, out: &mut ScanOut) -> Option<(Map<String, Value>, &'static str)> {
+    let root = live_dir.join("plugin.json");
+    if let Ok(Some(text)) = read_text_opt(&root) {
+        if let Ok(Value::Object(manifest)) = serde_json::from_str::<Value>(&text) {
+            if manifest
+                .get("$schema")
+                .and_then(Value::as_str)
+                .is_some_and(|schema| schema.starts_with(AGENT_PLUGIN_SCHEMA_PREFIX))
+            {
+                out.record_hash(&root, &text);
+                return Some((manifest, "mcp.json"));
+            }
+        }
+    }
+
+    let path = MANIFEST_PATHS
+        .iter()
+        .map(|rel| live_dir.join(rel))
+        .find(|path| path.is_file())?;
     let text = match read_text_opt(&path) {
         Ok(Some(t)) => t,
         Ok(None) => return None,
@@ -183,7 +292,7 @@ fn read_manifest(live_dir: &Path, out: &mut ScanOut) -> Option<Map<String, Value
     };
     out.record_hash(&path, &text);
     match serde_json::from_str::<Value>(&text) {
-        Ok(Value::Object(m)) => Some(m),
+        Ok(Value::Object(m)) => Some((m, ".mcp.json")),
         Ok(_) => {
             out.warn(Some(&path), "plugin.json is not a JSON object");
             None

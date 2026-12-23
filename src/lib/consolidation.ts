@@ -1,6 +1,6 @@
 import type { MemoryJob } from "./types";
 
-// Codex CLI 0.179.0, state/src/runtime/memories.rs, try_claim_global_phase2_job.
+// Codex CLI 0.180.0, state/src/runtime/memories.rs, try_claim_global_phase2_job.
 // This is independent of the configurable per-chat idle period used for extraction.
 const COOLDOWN_SECONDS = 6 * 60 * 60;
 

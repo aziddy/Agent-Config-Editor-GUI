@@ -6,7 +6,7 @@
 //! disk: the size of the agent's built-in instructions, and anything decided at run time (for
 //! example which path-scoped rule a session ends up loading).
 //!
-//! - [`codex`] follows codex-cli 0.178: config layers and trust, `developer_instructions`,
+//! - [`codex`] follows codex-cli 0.180.0: config layers and trust, `developer_instructions`,
 //!   the AGENTS.md chain and its byte budget, skills, MCP servers, subagent roles and hooks.
 //! - [`claude`] follows Claude Code 2.1: the CLAUDE.md chain with imports, rules, auto memory,
 //!   settings layers, skills, subagents, MCP servers, plugins and hooks.
@@ -373,19 +373,6 @@ impl LoadItem {
         self.detail.push(detail);
         self
     }
-}
-
-/// Statuses that mean the item takes effect in this session.
-pub(crate) fn is_live(status: LoadStatus) -> bool {
-    matches!(
-        status,
-        LoadStatus::Listed
-            | LoadStatus::On
-            | LoadStatus::Active
-            | LoadStatus::Sent
-            | LoadStatus::ByName
-            | LoadStatus::OnDemand
-    )
 }
 
 // ---------------------------------------------------------------------------

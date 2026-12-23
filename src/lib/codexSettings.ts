@@ -23,7 +23,7 @@ const TIERS = ["default", "priority", "flex", "ultrafast", "fast"];
 // Explanations follow the CLI snapshot in codexDefaults.ts. For version-sensitive
 // behavior, check the tagged implementation alongside the configuration guide.
 // https://learn.chatgpt.com/docs/config-file/config-reference
-// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/config.schema.json
+// https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/config.schema.json
 
 export const CONTEXT_FIELDS: CodexSettingField[] = [
   {
@@ -54,7 +54,7 @@ export const CONTEXT_FIELDS: CodexSettingField[] = [
     min: 1,
     help: "Summarize older messages once the conversation fills up.",
     details:
-      "Compaction replaces earlier context with a shorter summary so work can continue. Lower the threshold to leave more room for new output, at the cost of losing some detail sooner. Codex normally uses 90% of the context window or a lower model limit.",
+      "Compaction replaces earlier context with a shorter summary so work can continue. Lower the threshold to leave more room for new output, at the cost of losing some detail sooner. Codex normally uses 90% of the context window or a lower model limit. The message you’re sending counts too, so a long one can trigger a summary before Codex starts on it.",
   },
   {
     path: ["model_auto_compact_token_limit_scope"],
@@ -422,13 +422,13 @@ export const APPROVAL_FIELDS: CodexSettingField[] = [
   },
   {
     path: ["approvals_reviewer"],
-    fallback: "user (CLI)",
+    fallback: (d) => d.reviewer,
     label: "Approval reviewer",
     kind: "choice",
     options: ["user", "auto_review"],
     help: "Choose who reviews requests for extra permission.",
     details:
-      "`user` sends eligible requests to you. `auto_review` lets an automated reviewer decide whether to allow them. The CLI normally asks you and the desktop app normally uses automatic review. This choice leaves the sandbox and other safety checks in place.",
+      "`user` sends eligible requests to you. `auto_review` lets an automated reviewer decide whether to allow them. When this isn’t set, the CLI uses `auto_review` if you’re on OpenAI’s own service, the sandbox is `workspace-write` and the approval policy isn’t `never`. Otherwise it asks you. The desktop app normally uses automatic review. This choice leaves the sandbox and other safety checks in place.",
   },
 ];
 
@@ -506,7 +506,7 @@ export const INSTRUCTIONS_FIELD: CodexSettingField = {
     "Codex adds this text as a developer message before the instructions from `AGENTS.md`. For example, ask it to report the tests it ran after each change. Put project-specific conventions in that project’s `AGENTS.md` so they apply only there.",
 };
 // https://learn.chatgpt.com/docs/customization/memories
-// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/state/src/runtime/memories.rs
+// https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/state/src/runtime/memories.rs
 export const MEMORY_FIELDS: CodexSettingField[] = [
   {
     path: ["memories", "generate_memories"],
@@ -1010,7 +1010,7 @@ export const WEB_FIELDS: CodexSettingField[] = [
 
 // Only suggest supported user-facing flags. Preserve existing custom flags,
 // including dotted names, without treating structured feature tables as booleans.
-// https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/features/src/lib.rs
+// https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/features/src/lib.rs
 function flag(
   name: string,
   label: string,
